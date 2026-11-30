@@ -9,7 +9,11 @@ import numpy as np
 import pandas as pd
 
 from src.config import PRICE_COLUMN
-from src.evaluation.metrics import calculate_all_metrics
+from src.evaluation.metrics import (
+    calculate_all_metrics,
+    calculate_diebold_mariano_test,
+    calculate_directional_significance,
+)
 from src.features.builder import FEATURE_COLUMNS, build_feature_matrix
 from src.models.baseline import PersistenceBaselineModel
 from src.models.linear_model import LinearRegressionForecaster
@@ -50,9 +54,16 @@ class WalkForwardValidator:
         # Drop the last horizon_sessions rows because their target hasn't happened yet
         valid_df = feature_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
 
-        if len(valid_df) <= self.min_train_sessions:
+        # Enforce horizon-purged training boundary: row i has target at i + h.
+        # For target to be observed at or before test origin t, require i + h <= t,
+        # i.e. train_end = t - purge_gap where purge_gap = max(0, horizon_sessions - 1).
+        purge_gap = max(0, int(horizon_sessions) - 1)
+        first_test_idx = self.min_train_sessions + purge_gap
+
+        if len(valid_df) <= first_test_idx:
             raise ValueError(
-                f"Dataset length ({len(valid_df)}) must be greater than min_train_sessions ({self.min_train_sessions})."
+                f"Dataset length ({len(valid_df)}) must be greater than "
+                f"min_train_sessions + purge_gap ({first_test_idx})."
             )
 
         origins = []
@@ -64,12 +75,13 @@ class WalkForwardValidator:
 
         total_sessions = len(valid_df)
 
-        # Expanding window walk-forward loop
-        for t in range(self.min_train_sessions, total_sessions, self.step_size):
-            train_partition = valid_df.iloc[:t]
+        # Purged expanding window walk-forward loop
+        for t in range(first_test_idx, total_sessions, self.step_size):
+            train_end = t - purge_gap
+            train_partition = valid_df.iloc[:train_end]
             test_row = valid_df.iloc[t]
 
-            # Train linear model strictly on observations <= t
+            # Train linear model strictly on observations whose targets are known <= t
             forecaster = LinearRegressionForecaster(alpha=alpha)
             forecaster.fit(
                 X=train_partition[feat_cols],
@@ -110,6 +122,20 @@ class WalkForwardValidator:
             predicted_target=baseline_predictions,
         )
 
+        # Statistical significance tests vs persistence baseline
+        dm_test = calculate_diebold_mariano_test(
+            actual_target=actual_targets,
+            model_predicted=model_predictions,
+            baseline_predicted=baseline_predictions,
+            horizon=horizon_sessions,
+            loss="mae",
+        )
+        directional_sig = calculate_directional_significance(
+            actual_origin=actual_origins,
+            actual_target=actual_targets,
+            predicted_target=model_predictions,
+        )
+
         # Compute relative improvements
         base_mae = baseline_metrics["mae"]
         model_mae = model_metrics["mae"]
@@ -135,6 +161,8 @@ class WalkForwardValidator:
             "ticker": str(df["ticker"].iloc[0]),
             "exchange": str(df["exchange"].iloc[0]),
             "horizon_sessions": horizon_sessions,
+            "purge_gap": purge_gap,
+            "step_size": self.step_size,
             "walk_forward_steps": len(model_predictions),
             "evaluation_period_start": origins[0],
             "evaluation_period_end": origins[-1],
@@ -142,6 +170,8 @@ class WalkForwardValidator:
             "baseline_metrics": baseline_metrics,
             "mae_improvement_pct": mae_improvement_pct,
             "rmse_improvement_pct": rmse_improvement_pct,
+            "dm_test": dm_test,
+            "directional_significance": directional_sig,
             "linear_model_coefficients": final_forecaster.get_coefficients(),
             "outperforms_baseline_mae": model_mae < base_mae,
             "directional_alpha_edge": (

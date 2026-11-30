@@ -27,7 +27,11 @@ from src.config import (
 )
 from src.analytics.probability import calculate_directional_probability
 from src.data.db import get_observations
-from src.evaluation.metrics import calculate_all_metrics
+from src.evaluation.metrics import (
+    calculate_all_metrics,
+    calculate_diebold_mariano_test,
+    calculate_directional_significance,
+)
 from src.features.builder import FEATURE_COLUMNS, build_feature_matrix
 from src.models.adaptive_ensemble import RegimeAdaptiveForecaster
 from src.models.base_model import BaseForecaster
@@ -48,11 +52,13 @@ class MultiHorizonForecaster:
         model_family: str = "linear",
         alpha: float = 1.0,
         model_version: str = "1.0.0",
+        include_microstructure: bool = False,
         **model_kwargs: Any,
     ):
         self.model_family = validate_model_family(model_family)
         self.alpha = alpha
         self.model_version = model_version
+        self.include_microstructure = bool(include_microstructure)
         self.model_kwargs = model_kwargs
         self.horizons_map = {
             "1_SESSION": HORIZON_NEXT_SESSION,
@@ -141,9 +147,11 @@ class MultiHorizonForecaster:
                 kwargs.setdefault("max_iter", 50)
             lin = LinearRegressionForecaster(alpha=self.alpha, model_version=self.model_version)
             gb = GradientBoostingForecaster(model_version=self.model_version, **kwargs)
+            h_sessions = self.horizons_map.get(horizon_key, 1)
             return StackingForecaster(
                 linear_forecaster=lin,
                 gb_forecaster=gb,
+                purge_gap=max(0, int(h_sessions) - 1),
                 model_version=self.model_version,
             )
         return LinearRegressionForecaster(
@@ -156,7 +164,10 @@ class MultiHorizonForecaster:
         """Fit separate direct models for 1-session, 5-session, and 21-session horizons."""
         for h_key, h_sessions in self.horizons_map.items():
             feature_df, feat_cols = build_feature_matrix(
-                df, include_target=True, horizon_sessions=h_sessions
+                df,
+                include_target=True,
+                horizon_sessions=h_sessions,
+                include_microstructure=self.include_microstructure,
             )
             trainable = feature_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
 
@@ -197,7 +208,11 @@ class MultiHorizonForecaster:
         cal = xcals.get_calendar(exchange)
 
         # Feature vector for the latest observation
-        feature_df, feat_cols = build_feature_matrix(df, include_target=False)
+        feature_df, feat_cols = build_feature_matrix(
+            df,
+            include_target=False,
+            include_microstructure=self.include_microstructure,
+        )
         latest_row = feature_df.iloc[-1]
         latest_features = latest_row[feat_cols].to_frame().T
 
@@ -313,19 +328,32 @@ class MultiHorizonForecaster:
         self,
         df: pd.DataFrame,
         min_train_sessions: int = 120,
+        step_size: int = 1,
     ) -> Dict[str, Dict[str, Any]]:
-        """Perform separate walk-forward evaluations for each horizon and compare to baseline."""
+        """Perform purged expanding-window walk-forward evaluations for each horizon."""
+        if step_size < 1:
+            raise ValueError(f"step_size must be >= 1, got {step_size}.")
+
         results = {}
 
         for h_key, h_sessions in self.horizons_map.items():
             feature_df, feat_cols = build_feature_matrix(
-                df, include_target=True, horizon_sessions=h_sessions
+                df,
+                include_target=True,
+                horizon_sessions=h_sessions,
+                include_microstructure=self.include_microstructure,
             )
             valid_df = feature_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
 
-            if len(valid_df) <= min_train_sessions:
+            # Enforce horizon-purged training boundary: row i has target at i + h.
+            # Require i + h <= t  <=>  train_end = t - (h - 1).
+            purge_gap = max(0, int(h_sessions) - 1)
+            first_test_idx = min_train_sessions + purge_gap
+
+            if len(valid_df) <= first_test_idx:
                 raise ValueError(
-                    f"Dataset ({len(valid_df)}) too small for min_train_sessions ({min_train_sessions}) on {h_key}."
+                    f"Dataset ({len(valid_df)}) too small for min_train_sessions + purge_gap "
+                    f"({first_test_idx}) on {h_key}."
                 )
 
             actual_origins = []
@@ -333,8 +361,9 @@ class MultiHorizonForecaster:
             model_preds = []
             baseline_preds = []
 
-            for t in range(min_train_sessions, len(valid_df)):
-                train_part = valid_df.iloc[:t]
+            for t in range(first_test_idx, len(valid_df), step_size):
+                train_end = t - purge_gap
+                train_part = valid_df.iloc[:train_end]
                 test_r = valid_df.iloc[t]
 
                 forecaster = self._create_forecaster(horizon_key=h_key)
@@ -358,12 +387,28 @@ class MultiHorizonForecaster:
 
             m_metrics = calculate_all_metrics(actual_origins, actual_targets, model_preds)
             b_metrics = calculate_all_metrics(actual_origins, actual_targets, baseline_preds)
+            dm_test = calculate_diebold_mariano_test(
+                actual_target=actual_targets,
+                model_predicted=model_preds,
+                baseline_predicted=baseline_preds,
+                horizon=h_sessions,
+                loss="mae",
+            )
+            directional_sig = calculate_directional_significance(
+                actual_origin=actual_origins,
+                actual_target=actual_targets,
+                predicted_target=model_preds,
+            )
 
             results[h_key] = {
                 "horizon_sessions": h_sessions,
+                "purge_gap": purge_gap,
+                "step_size": step_size,
                 "walk_forward_steps": len(model_preds),
                 "model_metrics": m_metrics,
                 "baseline_metrics": b_metrics,
+                "dm_test": dm_test,
+                "directional_significance": directional_sig,
                 "mae_improvement_pct": round(
                     ((b_metrics["mae"] - m_metrics["mae"]) / b_metrics["mae"]) * 100
                     if b_metrics["mae"] > 0
@@ -388,6 +433,7 @@ class MultiHorizonForecaster:
                 "model_family": self.model_family,
                 "model_version": self.model_version,
                 "alpha": self.alpha,
+                "include_microstructure": self.include_microstructure,
                 "model_kwargs": self.model_kwargs,
             },
             meta_file,
@@ -411,8 +457,13 @@ class MultiHorizonForecaster:
     walk_forward_validate = evaluate_walk_forward_all
 
     @classmethod
-    def load_models(cls, dir_path: Union[str, Path], ticker: str) -> "MultiHorizonForecaster":
-        """Load all direct horizon models from directory with path traversal and signature verification."""
+    def load_models(
+        cls,
+        dir_path: Union[str, Path],
+        ticker: str,
+        verify_signature: bool = True,
+    ) -> "MultiHorizonForecaster":
+        """Load all direct horizon models from directory with path traversal and fail-closed signature verification."""
         from src.security.validators import (
             SecurityValidationError,
             assert_safe_model_path,
@@ -426,18 +477,21 @@ class MultiHorizonForecaster:
 
         meta_file = path / "metadata.joblib"
         if meta_file.exists():
-            sig_file = meta_file.with_name(f"{meta_file.name}.sig")
-            if sig_file.exists() and not verify_model_artifact(meta_file):
-                raise SecurityValidationError(f"Cryptographic signature check failed for {meta_file}")
+            if verify_signature and not verify_model_artifact(meta_file):
+                raise SecurityValidationError(
+                    f"Cryptographic signature check failed or missing .sig for {meta_file}"
+                )
             meta = joblib.load(meta_file)
             model_family = meta.get("model_family", "linear")
             model_version = meta.get("model_version", "1.0.0")
             alpha = meta.get("alpha", 1.0)
+            include_microstructure = meta.get("include_microstructure", False)
             model_kwargs = meta.get("model_kwargs", {})
             instance = cls(
                 model_family=model_family,
                 alpha=alpha,
                 model_version=model_version,
+                include_microstructure=include_microstructure,
                 **model_kwargs,
             )
         else:

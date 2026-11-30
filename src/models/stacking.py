@@ -29,6 +29,7 @@ class StackingForecaster(BaseForecaster):
         gb_forecaster: Optional[GradientBoostingForecaster] = None,
         n_splits: int = 4,
         min_fold_size: int = 30,
+        purge_gap: int = 0,
         model_version: str = "1.0.0",
     ):
         super().__init__(model_version=model_version)
@@ -36,8 +37,25 @@ class StackingForecaster(BaseForecaster):
         self.gb_model = gb_forecaster or GradientBoostingForecaster(model_version=model_version)
         self.n_splits = n_splits
         self.min_fold_size = min_fold_size
+        self.purge_gap = max(0, int(purge_gap))
         self.weights: Tuple[float, float] = (0.50, 0.50)
         self.oof_rmse: Optional[float] = None
+
+    def _clone_base_learners(self) -> Tuple[LinearRegressionForecaster, GradientBoostingForecaster]:
+        """Instantiate fresh base learners with identical hyperparameters to parent models."""
+        fold_lin = LinearRegressionForecaster(
+            alpha=self.linear_model.alpha,
+            model_version=self.model_version,
+        )
+        fold_gb = GradientBoostingForecaster(
+            max_depth=self.gb_model.max_depth,
+            min_samples_leaf=self.gb_model.min_samples_leaf,
+            l2_regularization=self.gb_model.l2_regularization,
+            max_iter=self.gb_model.max_iter,
+            random_state=self.gb_model.random_state,
+            model_version=self.model_version,
+        )
+        return fold_lin, fold_gb
 
     @property
     def model_name(self) -> str:
@@ -85,9 +103,10 @@ class StackingForecaster(BaseForecaster):
         y_target_price: Union[np.ndarray, pd.Series],
         p_origin: Union[float, np.ndarray, pd.Series],
         fit_quantiles: bool = True,
+        purge_gap: Optional[int] = None,
         **kwargs: Any,
     ) -> "StackingForecaster":
-        """Generate out-of-fold temporal cross-validation matrix, optimize meta-weights, and fit base models."""
+        """Generate purged out-of-fold temporal CV matrix, optimize meta-weights, and fit base models."""
         X_df = pd.DataFrame(X).copy().reset_index(drop=True)
         y_arr = np.asarray(y_target_price, dtype=float)
         p_arr = np.asarray(p_origin, dtype=float)
@@ -96,29 +115,37 @@ class StackingForecaster(BaseForecaster):
         # Convert price target to percentage returns
         target_returns = (y_arr - p_arr) / np.maximum(p_arr, 1e-6)
 
-        # Generate leak-free out-of-fold predictions using chronological expanding folds
-        if n >= 60 and self.n_splits >= 2:
-            step = max(1, (n - self.min_fold_size) // self.n_splits)
+        eff_purge = self.purge_gap if purge_gap is None else max(0, int(purge_gap))
+        first_val_idx = self.min_fold_size + eff_purge
+
+        # Generate leak-free purged out-of-fold predictions using chronological expanding folds
+        if n >= 60 and n > first_val_idx and self.n_splits >= 2:
+            step = max(1, (n - first_val_idx) // self.n_splits)
             z_oof_list: List[np.ndarray] = []
             y_oof_list: List[np.ndarray] = []
 
             for i in range(self.n_splits):
-                train_end = self.min_fold_size + i * step
-                val_end = min(n, train_end + step if i < self.n_splits - 1 else n)
+                val_start = first_val_idx + i * step
+                purged_train_end = val_start - eff_purge
+                val_end = min(n, val_start + step if i < self.n_splits - 1 else n)
 
-                if val_end <= train_end:
+                if val_end <= val_start or purged_train_end < 10:
                     break
 
-                # Temporary base models fitted strictly on training fold
-                fold_lin = LinearRegressionForecaster(model_version=self.model_version)
-                fold_gb = GradientBoostingForecaster(model_version=self.model_version)
+                # Temporary base models cloned with exact configured hyperparameters
+                fold_lin, fold_gb = self._clone_base_learners()
 
-                fold_lin.fit(X_df.iloc[:train_end], y_arr[:train_end], p_arr[:train_end])
-                fold_gb.fit(X_df.iloc[:train_end], y_arr[:train_end], p_arr[:train_end], fit_quantiles=False)
+                fold_lin.fit(X_df.iloc[:purged_train_end], y_arr[:purged_train_end], p_arr[:purged_train_end])
+                fold_gb.fit(
+                    X_df.iloc[:purged_train_end],
+                    y_arr[:purged_train_end],
+                    p_arr[:purged_train_end],
+                    fit_quantiles=False,
+                )
 
-                val_p = p_arr[train_end:val_end]
-                pred_lin_p = fold_lin.predict(X_df.iloc[train_end:val_end], val_p)
-                pred_gb_p = fold_gb.predict(X_df.iloc[train_end:val_end], val_p)
+                val_p = p_arr[val_start:val_end]
+                pred_lin_p = fold_lin.predict(X_df.iloc[val_start:val_end], val_p)
+                pred_gb_p = fold_gb.predict(X_df.iloc[val_start:val_end], val_p)
 
                 # Convert out-of-fold predictions back to return space
                 r_lin = (pred_lin_p - val_p) / np.maximum(val_p, 1e-6)
@@ -126,7 +153,7 @@ class StackingForecaster(BaseForecaster):
 
                 z_fold = np.column_stack([r_lin, r_gb])
                 z_oof_list.append(z_fold)
-                y_oof_list.append(target_returns[train_end:val_end])
+                y_oof_list.append(target_returns[val_start:val_end])
 
             if z_oof_list:
                 Z_oof = np.vstack(z_oof_list)
@@ -134,6 +161,8 @@ class StackingForecaster(BaseForecaster):
                 self.weights = self._optimize_meta_weights(Z_oof, y_oof)
                 oof_preds = Z_oof @ np.array(self.weights)
                 self.oof_rmse = float(np.sqrt(np.mean((y_oof - oof_preds) ** 2)))
+            else:
+                self.weights = (0.50, 0.50)
         else:
             self.weights = (0.50, 0.50)
 
@@ -221,6 +250,7 @@ class StackingForecaster(BaseForecaster):
             "model_version": self.model_version,
             "weights": self.weights,
             "oof_rmse": self.oof_rmse,
+            "purge_gap": self.purge_gap,
             "linear_model": self.linear_model,
             "gb_model": self.gb_model,
             "is_fitted": self._fitted,
@@ -246,6 +276,7 @@ class StackingForecaster(BaseForecaster):
         instance = cls(
             linear_forecaster=payload.get("linear_model"),
             gb_forecaster=payload.get("gb_model"),
+            purge_gap=payload.get("purge_gap", 0),
             model_version=payload.get("model_version", "1.0.0"),
         )
         instance.weights = payload.get("weights", (0.50, 0.50))

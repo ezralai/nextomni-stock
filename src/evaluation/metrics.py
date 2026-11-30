@@ -4,9 +4,10 @@ Implements MAE, RMSE, MAPE (with non-zero denominator protection),
 and Directional Accuracy (DA).
 """
 
-from typing import Dict, Union
+from typing import Any, Dict, Union
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 
 def calculate_mae(
@@ -118,6 +119,121 @@ def calculate_information_ratio(
         return 0.0
 
     return float(mean_active / std_active)
+
+
+def calculate_diebold_mariano_test(
+    actual_target: Union[np.ndarray, pd.Series],
+    model_predicted: Union[np.ndarray, pd.Series],
+    baseline_predicted: Union[np.ndarray, pd.Series],
+    horizon: int = 1,
+    loss: str = "mae",
+    alpha: float = 0.05,
+) -> Dict[str, Any]:
+    """Diebold-Mariano (1995) test with Harvey-Leybourne-Newbold (1997) adjustment.
+
+    Tests H0: E[L(e_model) - L(e_baseline)] = 0 against one-sided alternative
+    H1: E[L(e_model) - L(e_baseline)] < 0 (model strictly outperforms baseline).
+    Uses a Bartlett / Newey-West HAC long-run variance estimator with lag h - 1
+    to account for autocorrelation in overlapping multi-step forecast errors.
+    """
+    y_true = np.asarray(actual_target, dtype=float)
+    y_mod = np.asarray(model_predicted, dtype=float)
+    y_base = np.asarray(baseline_predicted, dtype=float)
+    n = len(y_true)
+
+    if n < 3:
+        return {
+            "dm_stat": 0.0,
+            "p_value": 1.0,
+            "one_sided_p_value": 1.0,
+            "statistically_significant": False,
+            "n_samples": int(n),
+            "loss": loss,
+        }
+
+    e_mod = y_true - y_mod
+    e_base = y_true - y_base
+    if loss == "mse":
+        d = (e_mod ** 2) - (e_base ** 2)
+    else:
+        d = np.abs(e_mod) - np.abs(e_base)
+
+    d_mean = float(np.mean(d))
+    d_centered = d - d_mean
+
+    # Newey-West / Bartlett HAC long-run variance with truncation lag h - 1
+    max_lag = min(max(0, int(horizon) - 1), n - 2)
+    gamma_0 = float(np.dot(d_centered, d_centered) / n)
+    long_run_var = gamma_0
+    for k in range(1, max_lag + 1):
+        weight = 1.0 - (k / (max_lag + 1))
+        gamma_k = float(np.dot(d_centered[k:], d_centered[:-k]) / n)
+        long_run_var += 2.0 * weight * gamma_k
+
+    # Guard against degenerate or negative variance estimates
+    if not np.isfinite(long_run_var) or long_run_var <= 1e-18:
+        return {
+            "dm_stat": 0.0,
+            "p_value": 1.0,
+            "one_sided_p_value": 1.0,
+            "statistically_significant": False,
+            "n_samples": int(n),
+            "loss": loss,
+        }
+
+    dm_raw = d_mean / np.sqrt(long_run_var / n)
+
+    # Harvey-Leybourne-Newbold (1997) finite-sample adjustment
+    h_eff = max(1, min(int(horizon), n - 1))
+    hln_factor_sq = (n + 1.0 - 2.0 * h_eff + (h_eff * (h_eff - 1.0)) / n) / n
+    hln_factor = float(np.sqrt(max(hln_factor_sq, 1e-12)))
+    dm_stat = float(dm_raw * hln_factor)
+
+    df = max(1, n - 1)
+    one_sided_p = float(stats.t.cdf(dm_stat, df=df))
+    two_sided_p = float(2.0 * stats.t.sf(abs(dm_stat), df=df))
+
+    return {
+        "dm_stat": round(dm_stat, 4),
+        "p_value": round(two_sided_p, 4),
+        "one_sided_p_value": round(one_sided_p, 4),
+        "statistically_significant": bool(dm_stat < 0.0 and one_sided_p < alpha),
+        "n_samples": int(n),
+        "loss": loss,
+    }
+
+
+def calculate_directional_significance(
+    actual_origin: Union[np.ndarray, pd.Series],
+    actual_target: Union[np.ndarray, pd.Series],
+    predicted_target: Union[np.ndarray, pd.Series],
+    alpha: float = 0.05,
+) -> Dict[str, Any]:
+    """Exact one-sided binomial test of directional accuracy vs 50% random walk."""
+    p_origin = np.asarray(actual_origin, dtype=float)
+    p_target = np.asarray(actual_target, dtype=float)
+    p_pred = np.asarray(predicted_target, dtype=float)
+
+    if len(p_origin) == 0:
+        return {
+            "correct_count": 0,
+            "n_samples": 0,
+            "p_value": 1.0,
+            "statistically_significant": False,
+        }
+
+    actual_dir = np.sign(p_target - p_origin)
+    pred_dir = np.sign(p_pred - p_origin)
+    correct_count = int(np.sum(actual_dir == pred_dir))
+    n = int(len(p_origin))
+
+    p_val = float(stats.binomtest(correct_count, n, p=0.5, alternative="greater").pvalue)
+    return {
+        "correct_count": correct_count,
+        "n_samples": n,
+        "p_value": round(p_val, 4),
+        "statistically_significant": bool(p_val < alpha),
+    }
 
 
 def calculate_all_metrics(

@@ -5,8 +5,13 @@ and evaluation records to guarantee audit trail integrity at rest.
 """
 
 import hashlib
+import hmac
 import json
+import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from src.security.validators import SecurityValidationError
 
 
 PREDICTION_CORE_FIELDS = [
@@ -82,19 +87,19 @@ def compute_evaluation_audit_hash(eval_entry: Dict[str, Any]) -> str:
 
 
 def verify_prediction_hash(pred: Dict[str, Any], expected_hash: str) -> bool:
-    """Verify if a prediction's fields match its stored audit hash."""
+    """Verify if a prediction's fields match its stored audit hash using constant-time comparison."""
     if not expected_hash:
         return False
     computed = compute_prediction_audit_hash(pred)
-    return computed.lower() == expected_hash.strip().lower()
+    return hmac.compare_digest(computed.lower(), expected_hash.strip().lower())
 
 
 def verify_evaluation_hash(eval_entry: Dict[str, Any], expected_hash: str) -> bool:
-    """Verify if an evaluation record matches its stored audit hash."""
+    """Verify if an evaluation record matches its stored audit hash using constant-time comparison."""
     if not expected_hash:
         return False
     computed = compute_evaluation_audit_hash(eval_entry)
-    return computed.lower() == expected_hash.strip().lower()
+    return hmac.compare_digest(computed.lower(), expected_hash.strip().lower())
 
 
 def generate_audit_manifest(records: List[Dict[str, Any]]) -> str:
@@ -121,35 +126,41 @@ def verify_audit_manifest(records: List[Dict[str, Any]], expected_manifest_hash:
     if not expected_manifest_hash:
         return False
     computed = generate_audit_manifest(records)
-    return computed.lower() == expected_manifest_hash.strip().lower()
+    return hmac.compare_digest(computed.lower(), expected_manifest_hash.strip().lower())
+
+
+def _resolve_hmac_secret(secret_key: Optional[str] = None) -> bytes:
+    """Resolve HMAC signing key from explicit argument or NEXTOMNI_STOCK_HMAC_SECRET env var.
+
+    Fails closed with SecurityValidationError if no secret is configured (zero hardcoded fallback).
+    """
+    resolved = secret_key if secret_key is not None else os.getenv("NEXTOMNI_STOCK_HMAC_SECRET")
+    if not resolved or not str(resolved).strip():
+        raise SecurityValidationError(
+            "NEXTOMNI_STOCK_HMAC_SECRET environment variable must be set "
+            "(or pass secret_key explicitly) to sign or verify model artifacts."
+        )
+    return str(resolved).encode("utf-8")
 
 
 def sign_model_artifact(
     artifact_path: Any,
     secret_key: Optional[str] = None,
-) -> Any:
+) -> Path:
     """Generate an HMAC-SHA256 signature sidecar (.sig) for a serialized model file.
 
     Args:
         artifact_path: Path to serialized model file (e.g., model.joblib).
-        secret_key: Optional HMAC key. Defaults to NEXTOMNI_STOCK_HMAC_SECRET or fallback.
+        secret_key: Optional HMAC key. Defaults to NEXTOMNI_STOCK_HMAC_SECRET env var.
 
     Returns:
         Path to the generated signature file.
     """
-    import hmac
-    import os
-    from pathlib import Path
-
     path = Path(artifact_path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Model artifact file not found: {path}")
 
-    key_bytes = (
-        secret_key
-        or os.getenv("NEXTOMNI_STOCK_HMAC_SECRET", "nextomni_stock_sec_hmac_key_v1")
-    ).encode("utf-8")
-
+    key_bytes = _resolve_hmac_secret(secret_key)
     file_bytes = path.read_bytes()
     signature = hmac.new(key_bytes, file_bytes, hashlib.sha256).hexdigest()
 
@@ -166,14 +177,12 @@ def verify_model_artifact(
 
     Args:
         artifact_path: Path to serialized model file.
-        secret_key: Optional HMAC key.
+        secret_key: Optional HMAC key. Defaults to NEXTOMNI_STOCK_HMAC_SECRET env var.
 
     Returns:
         True if the signature exists and exactly matches the model bytes, False otherwise.
     """
-    import hmac
-    import os
-    from pathlib import Path
+    key_bytes = _resolve_hmac_secret(secret_key)
 
     path = Path(artifact_path).resolve()
     if not path.is_file():
@@ -184,11 +193,6 @@ def verify_model_artifact(
         return False
 
     stored_sig = sig_path.read_text(encoding="utf-8").strip()
-    key_bytes = (
-        secret_key
-        or os.getenv("NEXTOMNI_STOCK_HMAC_SECRET", "nextomni_stock_sec_hmac_key_v1")
-    ).encode("utf-8")
-
     file_bytes = path.read_bytes()
     computed_sig = hmac.new(key_bytes, file_bytes, hashlib.sha256).hexdigest()
 

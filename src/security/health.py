@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from src.config import DATABASE_PATH, PROJECT_ROOT
 from src.data.db import get_connection, init_db, verify_database_integrity
 from src.security.audit import verify_model_artifact
-from src.security.validators import mask_secret, validate_api_key
+from src.security.validators import SecurityValidationError, mask_secret, validate_api_key
 
 
 @dataclass
@@ -101,13 +101,23 @@ def run_system_health_audit(
     if not joblib_files:
         model_sig_status = "NO_MODELS"
     else:
+        missing_hmac_secret = False
         for model_file in joblib_files:
-            if verify_model_artifact(model_file):
-                verified_models_count += 1
-            else:
+            try:
+                if verify_model_artifact(model_file):
+                    verified_models_count += 1
+                else:
+                    tampered_models.append(str(model_file.relative_to(target_models)))
+            except SecurityValidationError:
+                missing_hmac_secret = True
                 tampered_models.append(str(model_file.relative_to(target_models)))
 
-        if tampered_models:
+        if missing_hmac_secret:
+            model_sig_status = "FAIL"
+            issues.append(
+                "NEXTOMNI_STOCK_HMAC_SECRET is not configured; cannot verify model artifact signatures."
+            )
+        elif tampered_models:
             model_sig_status = "FAIL"
             issues.append(f"Model signature mismatch or missing signature sidecars: {tampered_models}")
         else:

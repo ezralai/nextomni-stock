@@ -181,10 +181,9 @@ class LinearRegressionForecaster(BaseForecaster):
         from src.security.audit import verify_model_artifact
         from src.security.validators import SecurityValidationError
         path = Path(file_path)
-        sig_file = path.with_name(f"{path.name}.sig")
-        if verify_signature and sig_file.exists():
+        if verify_signature:
             if not verify_model_artifact(path):
-                raise SecurityValidationError(f"Cryptographic signature check failed for {path}")
+                raise SecurityValidationError(f"Cryptographic signature check failed or missing .sig for {path}")
         data = joblib.load(path)
         instance = cls(alpha=data["alpha"], model_version=data["model_version"])
         instance.feature_names = data["feature_names"]

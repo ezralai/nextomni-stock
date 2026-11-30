@@ -150,3 +150,113 @@ def test_evaluation_integrity_and_tamper_detection(temp_db: Path):
     tamper_report = verify_database_integrity(temp_db)
     assert tamper_report["is_intact"] is False
     assert "pred-eval-1" in tamper_report["tampered_evaluations"]
+
+
+def test_hmac_requires_configured_secret_no_hardcoded_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify sign_model_artifact and verify_model_artifact fail closed when HMAC secret is unset."""
+    from src.security.audit import sign_model_artifact, verify_model_artifact
+    from src.security.validators import SecurityValidationError
+
+    artifact = tmp_path / "dummy.joblib"
+    artifact.write_bytes(b"serialized-payload")
+
+    monkeypatch.delenv("NEXTOMNI_STOCK_HMAC_SECRET", raising=False)
+
+    with pytest.raises(SecurityValidationError, match="NEXTOMNI_STOCK_HMAC_SECRET"):
+        sign_model_artifact(artifact)
+
+    with pytest.raises(SecurityValidationError, match="NEXTOMNI_STOCK_HMAC_SECRET"):
+        verify_model_artifact(artifact)
+
+    # Explicit key still works without env var
+    sig_path = sign_model_artifact(artifact, secret_key="explicit-test-secret")
+    assert sig_path.is_file()
+    assert verify_model_artifact(artifact, secret_key="explicit-test-secret") is True
+    assert verify_model_artifact(artifact, secret_key="wrong-secret") is False
+
+
+def test_all_model_loaders_fail_closed_when_sig_missing(tmp_path: Path) -> None:
+    """Verify deleting .sig sidecar causes SecurityValidationError across all 6 model loaders."""
+    import numpy as np
+    from src.models.adaptive_ensemble import RegimeAdaptiveForecaster
+    from src.models.ensemble import ConvexEnsembleForecaster
+    from src.models.gb_model import GradientBoostingForecaster
+    from src.models.linear_model import LinearRegressionForecaster
+    from src.models.multi_horizon import MultiHorizonForecaster
+    from src.models.stacking import StackingForecaster
+    from src.security.validators import SecurityValidationError
+
+    rng = np.random.default_rng(7)
+    n = 70
+    X = pd.DataFrame({
+        "f1": rng.normal(0, 1, n),
+        "f2": rng.normal(0, 1, n),
+        "vol_regime_ratio": rng.uniform(0.8, 1.3, n),
+        "rolling_vol_21": rng.uniform(0.01, 0.03, n),
+    })
+    p = pd.Series(100.0 * np.exp(np.cumsum(rng.normal(0.0005, 0.01, n))))
+    y = p * (1.0 + rng.normal(0.001, 0.01, n))
+
+    # 1-5: Individual forecasters
+    models = [
+        ("lin.joblib", LinearRegressionForecaster().fit(X, y, p), LinearRegressionForecaster),
+        ("gb.joblib", GradientBoostingForecaster(max_iter=10, min_samples_leaf=5).fit(X, y, p, fit_quantiles=False), GradientBoostingForecaster),
+        ("ens.joblib", ConvexEnsembleForecaster().fit(X, y, p, fit_quantiles=False), ConvexEnsembleForecaster),
+        ("adap.joblib", RegimeAdaptiveForecaster().fit(X, y, p, fit_quantiles=False), RegimeAdaptiveForecaster),
+        ("stack.joblib", StackingForecaster(n_splits=2, min_fold_size=20).fit(X, y, p, fit_quantiles=False), StackingForecaster),
+    ]
+    for fname, model, cls in models:
+        mpath = tmp_path / fname
+        model.save(mpath)
+        sig_path = mpath.with_name(f"{mpath.name}.sig")
+        assert sig_path.exists()
+        sig_path.unlink()
+
+        with pytest.raises(SecurityValidationError):
+            cls.load(mpath)
+
+    # 6: MultiHorizonForecaster metadata.joblib.sig deleted
+    dates = pd.date_range("2024-01-01", periods=80, freq="B").strftime("%Y-%m-%d")
+    prices = [100.0]
+    for r in rng.normal(0.0005, 0.01, 79):
+        prices.append(prices[-1] * (1.0 + r))
+    df = pd.DataFrame({
+        "ticker": ["TEST"] * 80,
+        "exchange": ["XNYS"] * 80,
+        "session_date": dates,
+        "open": prices,
+        "high": [px * 1.01 for px in prices],
+        "low": [px * 0.99 for px in prices],
+        "close": prices,
+        "adj_close": prices,
+        "volume": [100_000] * 80,
+        "data_status": ["END_OF_DAY"] * 80,
+        "provider": ["Mock"] * 80,
+    })
+    mh = MultiHorizonForecaster(model_family="linear").fit(df)
+    save_dir = mh.save_models(tmp_path, ticker="TEST")
+    meta_sig = save_dir / "metadata.joblib.sig"
+    assert meta_sig.exists()
+    meta_sig.unlink()
+
+    with pytest.raises(SecurityValidationError):
+        MultiHorizonForecaster.load_models(tmp_path, ticker="TEST")
+
+
+def test_system_health_reports_missing_hmac_secret_gracefully(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify run_system_health_audit fails cleanly if models exist without NEXTOMNI_STOCK_HMAC_SECRET."""
+    from src.security.health import run_system_health_audit
+
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    (models_dir / "orphan.joblib").write_bytes(b"fake-model")
+
+    monkeypatch.delenv("NEXTOMNI_STOCK_HMAC_SECRET", raising=False)
+    receipt = run_system_health_audit(db_path=tmp_path / "health.db", models_dir=models_dir)
+    assert receipt.is_healthy is False
+    assert receipt.model_signatures == "FAIL"
+    assert "NEXTOMNI_STOCK_HMAC_SECRET" in receipt.summary

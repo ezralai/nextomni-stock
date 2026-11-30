@@ -10,10 +10,11 @@ from src.models.multi_horizon import MultiHorizonForecaster
 
 @pytest.fixture
 def multi_horizon_timeseries_df() -> pd.DataFrame:
-    """Generate 70 sessions of synthetic data for multi-horizon testing."""
-    dates = pd.date_range("2024-01-01", periods=70, freq="B").strftime("%Y-%m-%d")
+    """Generate 100 sessions of synthetic data for purged multi-horizon testing."""
+    n = 100
+    dates = pd.date_range("2024-01-01", periods=n, freq="B").strftime("%Y-%m-%d")
     np.random.seed(42)
-    returns = np.random.normal(0.001, 0.015, size=70)
+    returns = np.random.normal(0.001, 0.015, size=n)
     prices = [100.0]
     for r in returns[1:]:
         prices.append(prices[-1] * (1.0 + r))
@@ -22,8 +23,8 @@ def multi_horizon_timeseries_df() -> pd.DataFrame:
 
     return pd.DataFrame(
         {
-            "ticker": ["TEST"] * 70,
-            "exchange": ["XNYS"] * 70,
+            "ticker": ["TEST"] * n,
+            "exchange": ["XNYS"] * n,
             "session_date": dates,
             "open": prices,
             "high": [p * 1.01 for p in prices],
@@ -31,8 +32,8 @@ def multi_horizon_timeseries_df() -> pd.DataFrame:
             "close": prices,
             "adj_close": prices,
             "volume": volumes,
-            "data_status": ["END_OF_DAY"] * 70,
-            "provider": ["Mock"] * 70,
+            "data_status": ["END_OF_DAY"] * n,
+            "provider": ["Mock"] * n,
         }
     )
 

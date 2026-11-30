@@ -236,10 +236,11 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         if not target_path.exists():
             raise FileNotFoundError(f"Model file not found: {target_path}")
 
-        sig_path = target_path.with_name(f"{target_path.name}.sig")
-        if verify_signature and sig_path.exists():
+        if verify_signature:
             if not verify_model_artifact(target_path):
-                raise SecurityValidationError(f"Cryptographic signature check failed for {target_path}")
+                raise SecurityValidationError(
+                    f"Cryptographic signature check failed or missing .sig for {target_path}"
+                )
 
         payload = joblib.load(target_path)
         instance = cls(
