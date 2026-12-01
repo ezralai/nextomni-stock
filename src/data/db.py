@@ -21,12 +21,14 @@ from src.security.validators import assert_finite_number
 
 
 def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
-    """Return a connection to the SQLite database with foreign keys enabled."""
+    """Return a connection to the SQLite database with WAL mode and foreign keys enabled."""
     path = Path(db_path) if db_path else DATABASE_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA busy_timeout = 5000;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA synchronous = NORMAL;")
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -233,6 +235,45 @@ def get_all_stocks(
         df = pd.read_sql_query(query, conn)
     conn.close()
     return df
+
+
+def get_stocks_with_observation_stats(
+    db_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """Retrieve all registered stocks with observation counts and date ranges in a single SQL query.
+
+    Replaces N+1 per-stock queries with a single LEFT JOIN ... GROUP BY aggregation.
+    """
+    conn = get_connection(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                s.ticker,
+                s.exchange,
+                s.currency,
+                COUNT(m.id) AS session_count,
+                MIN(m.session_date) AS min_date,
+                MAX(m.session_date) AS max_date
+            FROM stocks s
+            LEFT JOIN market_observations m ON m.ticker = s.ticker
+            GROUP BY s.ticker, s.exchange, s.currency
+            ORDER BY s.rowid ASC;
+            """
+        ).fetchall()
+        return [
+            {
+                "ticker": row["ticker"],
+                "exchange": row["exchange"],
+                "currency": row["currency"],
+                "session_count": int(row["session_count"] or 0),
+                "min_date": row["min_date"] or "N/A",
+                "max_date": row["max_date"] or "N/A",
+            }
+            for row in rows
+        ]
+    finally:
+        conn.close()
 
 
 def save_observations(
