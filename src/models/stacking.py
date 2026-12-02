@@ -40,6 +40,7 @@ class StackingForecaster(BaseForecaster):
         self.purge_gap = max(0, int(purge_gap))
         self.weights: Tuple[float, float] = (0.50, 0.50)
         self.oof_rmse: Optional[float] = None
+        self.residual_std_: float = 0.015
 
     def _clone_base_learners(self) -> Tuple[LinearRegressionForecaster, GradientBoostingForecaster]:
         """Instantiate fresh base learners with identical hyperparameters to parent models."""
@@ -160,15 +161,28 @@ class StackingForecaster(BaseForecaster):
                 y_oof = np.concatenate(y_oof_list)
                 self.weights = self._optimize_meta_weights(Z_oof, y_oof)
                 oof_preds = Z_oof @ np.array(self.weights)
-                self.oof_rmse = float(np.sqrt(np.mean((y_oof - oof_preds) ** 2)))
+                oof_res = y_oof - oof_preds
+                self.oof_rmse = float(np.sqrt(np.mean(oof_res ** 2)))
+                oof_residuals: Optional[np.ndarray] = oof_res
             else:
                 self.weights = (0.50, 0.50)
+                oof_residuals = None
         else:
             self.weights = (0.50, 0.50)
+            oof_residuals = None
 
         # Fit submodels on 100% of the training dataset
         self.linear_model.fit(X_df, y_arr, p_arr)
         self.gb_model.fit(X_df, y_arr, p_arr, fit_quantiles=fit_quantiles)
+
+        if oof_residuals is not None and len(oof_residuals) > 1:
+            self.residual_std_ = max(float(np.std(oof_residuals)), 1e-4)
+        else:
+            w_lin, w_gb = self.weights
+            pred_full = w_lin * self.linear_model.predict(X_df, p_arr) + w_gb * self.gb_model.predict(X_df, p_arr)
+            pred_ret = (pred_full - p_arr) / np.maximum(p_arr, 1e-6)
+            res = target_returns - pred_ret
+            self.residual_std_ = max(float(np.std(res)), 1e-4) if len(res) > 1 else 0.015
 
         self._fitted = True
         return self
@@ -251,6 +265,7 @@ class StackingForecaster(BaseForecaster):
             "weights": self.weights,
             "oof_rmse": self.oof_rmse,
             "purge_gap": self.purge_gap,
+            "residual_std": getattr(self, "residual_std_", 0.015),
             "linear_model": self.linear_model,
             "gb_model": self.gb_model,
             "is_fitted": self._fitted,
@@ -281,5 +296,6 @@ class StackingForecaster(BaseForecaster):
         )
         instance.weights = payload.get("weights", (0.50, 0.50))
         instance.oof_rmse = payload.get("oof_rmse")
+        instance.residual_std_ = float(payload.get("residual_std", 0.015))
         instance._fitted = payload.get("is_fitted", False)
         return instance

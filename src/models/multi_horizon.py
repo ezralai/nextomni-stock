@@ -109,9 +109,11 @@ class MultiHorizonForecaster:
                 kwargs.setdefault("max_iter", 50)
             lin = LinearRegressionForecaster(alpha=self.alpha, model_version=self.model_version)
             gb = GradientBoostingForecaster(model_version=self.model_version, **kwargs)
+            h_sessions = self.horizons_map.get(horizon_key, 1)
             return ConvexEnsembleForecaster(
                 linear_forecaster=lin,
                 gb_forecaster=gb,
+                purge_gap=max(0, int(h_sessions) - 1),
                 model_version=self.model_version,
             )
         if self.model_family == "adaptive_ensemble":

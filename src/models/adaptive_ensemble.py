@@ -48,6 +48,7 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         self.regime_weights = dict(regime_weights or DEFAULT_REGIME_WEIGHTS)
         self.last_detected_regime: str = "DEFAULT"
         self.last_active_weights: Tuple[float, float] = self.regime_weights["DEFAULT"]
+        self.residual_std_: float = 0.015
 
     @property
     def model_name(self) -> str:
@@ -114,6 +115,13 @@ class RegimeAdaptiveForecaster(BaseForecaster):
 
         self.last_detected_regime = self.classify_regime(X_df)
         self.last_active_weights = self.get_regime_weights(self.last_detected_regime)
+
+        w_lin, w_gb = self.last_active_weights
+        pred_full = w_lin * self.linear_model.predict(X_df, p_arr) + w_gb * self.gb_model.predict(X_df, p_arr)
+        target_ret = (y_arr - p_arr) / np.maximum(p_arr, 1e-6)
+        pred_ret = (pred_full - p_arr) / np.maximum(p_arr, 1e-6)
+        res = target_ret - pred_ret
+        self.residual_std_ = max(float(np.std(res)), 1e-4) if len(res) > 1 else 0.015
 
         self._fitted = True
         return self
@@ -216,6 +224,7 @@ class RegimeAdaptiveForecaster(BaseForecaster):
             "regime_weights": self.regime_weights,
             "last_detected_regime": self.last_detected_regime,
             "last_active_weights": self.last_active_weights,
+            "residual_std": getattr(self, "residual_std_", 0.015),
             "model_version": self.model_version,
             "_fitted": self._fitted,
         }
@@ -251,5 +260,6 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         )
         instance.last_detected_regime = payload.get("last_detected_regime", "DEFAULT")
         instance.last_active_weights = payload.get("last_active_weights", (0.5, 0.5))
+        instance.residual_std_ = float(payload.get("residual_std", 0.015))
         instance._fitted = payload.get("_fitted", True)
         return instance

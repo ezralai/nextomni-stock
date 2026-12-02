@@ -10,7 +10,6 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import KFold
 
 from src.models.base_model import BaseForecaster
 from src.models.gb_model import GradientBoostingForecaster
@@ -27,6 +26,8 @@ class ConvexEnsembleForecaster(BaseForecaster):
         linear_forecaster: Optional[LinearRegressionForecaster] = None,
         gb_forecaster: Optional[GradientBoostingForecaster] = None,
         weights: Optional[Tuple[float, float]] = None,
+        n_splits: int = 3,
+        purge_gap: int = 0,
         model_version: str = "1.0.0",
     ):
         super().__init__(model_version=model_version)
@@ -34,6 +35,9 @@ class ConvexEnsembleForecaster(BaseForecaster):
         self.gb_model = gb_forecaster or GradientBoostingForecaster(model_version=model_version)
         # (w_linear, w_gradient_boosting)
         self.weights: Tuple[float, float] = weights if weights is not None else (0.5, 0.5)
+        self.n_splits = max(2, int(n_splits))
+        self.purge_gap = max(0, int(purge_gap))
+        self.residual_std_: float = 0.015
 
     @property
     def model_name(self) -> str:
@@ -45,31 +49,48 @@ class ConvexEnsembleForecaster(BaseForecaster):
         y_target_price: Union[np.ndarray, pd.Series],
         p_origin: Union[float, np.ndarray, pd.Series],
         fit_quantiles: bool = True,
+        purge_gap: Optional[int] = None,
         **kwargs: Any,
     ) -> "ConvexEnsembleForecaster":
-        """Fit ensemble by estimating out-of-fold meta-weights and fitting submodels."""
+        """Fit ensemble by estimating purged chronological OOF meta-weights in return space."""
         X_df = pd.DataFrame(X).copy().reset_index(drop=True)
         y_arr = np.asarray(y_target_price, dtype=float)
         p_arr = np.asarray(p_origin, dtype=float)
         n_samples = len(X_df)
 
-        if n_samples < 20:
-            self.weights = (0.5, 0.5)
-        else:
-            # 3-Fold out-of-fold predictions to prevent lookahead leakage
-            kf = KFold(n_splits=3, shuffle=False)
-            oof_linear = np.zeros(n_samples)
-            oof_gb = np.zeros(n_samples)
+        target_returns = (y_arr - p_arr) / np.maximum(p_arr, 1e-6)
+        eff_purge = self.purge_gap if purge_gap is None else max(0, int(purge_gap))
+        min_fold_size = max(10, min(20, n_samples // 3))
+        first_val_idx = min_fold_size + eff_purge
 
-            for train_idx, val_idx in kf.split(X_df):
-                X_tr, y_tr, p_tr = X_df.iloc[train_idx], y_arr[train_idx], p_arr[train_idx]
-                X_val, p_val = X_df.iloc[val_idx], p_arr[val_idx]
+        oof_residuals: Optional[np.ndarray] = None
+
+        if n_samples >= 20 and n_samples > first_val_idx:
+            step = max(1, (n_samples - first_val_idx) // self.n_splits)
+            oof_r_lin_list: List[np.ndarray] = []
+            oof_r_gb_list: List[np.ndarray] = []
+            oof_y_list: List[np.ndarray] = []
+
+            for i in range(self.n_splits):
+                val_start = first_val_idx + i * step
+                purged_train_end = val_start - eff_purge
+                val_end = min(n_samples, val_start + step if i < self.n_splits - 1 else n_samples)
+
+                if val_end <= val_start or purged_train_end < 10:
+                    break
+
+                X_tr, y_tr, p_tr = (
+                    X_df.iloc[:purged_train_end],
+                    y_arr[:purged_train_end],
+                    p_arr[:purged_train_end],
+                )
+                X_val, p_val = X_df.iloc[val_start:val_end], p_arr[val_start:val_end]
 
                 m_lin = LinearRegressionForecaster(
                     alpha=self.linear_model.alpha, model_version=self.model_version
                 )
                 m_lin.fit(X_tr, y_tr, p_tr)
-                oof_linear[val_idx] = m_lin.predict(X_val, p_val)
+                pred_lin_p = m_lin.predict(X_val, p_val)
 
                 m_gb = GradientBoostingForecaster(
                     max_depth=self.gb_model.max_depth,
@@ -80,26 +101,48 @@ class ConvexEnsembleForecaster(BaseForecaster):
                     model_version=self.model_version,
                 )
                 m_gb.fit(X_tr, y_tr, p_tr, fit_quantiles=False)
-                oof_gb[val_idx] = m_gb.predict(X_val, p_val)
+                pred_gb_p = m_gb.predict(X_val, p_val)
 
-            # Solve closed-form convex bounded combination:
-            # min_{w in [0, 1]} || y - (w * oof_linear + (1 - w) * oof_gb) ||^2
-            # <=> min_w || (y - oof_gb) - w * (oof_linear - oof_gb) ||^2
-            diff_pred = oof_linear - oof_gb
-            target_diff = y_arr - oof_gb
-            denom = float(np.dot(diff_pred, diff_pred))
+                oof_r_lin_list.append((pred_lin_p - p_val) / np.maximum(p_val, 1e-6))
+                oof_r_gb_list.append((pred_gb_p - p_val) / np.maximum(p_val, 1e-6))
+                oof_y_list.append(target_returns[val_start:val_end])
 
-            if denom <= 1e-9:
-                w_linear = 0.5
+            if oof_y_list:
+                r_lin = np.concatenate(oof_r_lin_list)
+                r_gb = np.concatenate(oof_r_gb_list)
+                r_true = np.concatenate(oof_y_list)
+
+                # Solve closed-form convex bounded combination in stationary return space:
+                # min_{w in [0, 1]} || r_true - (w * r_lin + (1 - w) * r_gb) ||^2
+                diff_pred = r_lin - r_gb
+                target_diff = r_true - r_gb
+                denom = float(np.dot(diff_pred, diff_pred))
+
+                if denom <= 1e-12:
+                    w_linear = 0.5
+                else:
+                    w_linear = float(np.clip(np.dot(target_diff, diff_pred) / denom, 0.0, 1.0))
+
+                w_gb = 1.0 - w_linear
+                self.weights = (round(w_linear, 4), round(w_gb, 4))
+                oof_blend = self.weights[0] * r_lin + self.weights[1] * r_gb
+                oof_residuals = r_true - oof_blend
             else:
-                w_linear = float(np.clip(np.dot(target_diff, diff_pred) / denom, 0.0, 1.0))
-
-            w_gb = 1.0 - w_linear
-            self.weights = (round(w_linear, 4), round(w_gb, 4))
+                self.weights = (0.5, 0.5)
+        else:
+            self.weights = (0.5, 0.5)
 
         # Fit submodels on full training set
         self.linear_model.fit(X_df, y_arr, p_arr)
         self.gb_model.fit(X_df, y_arr, p_arr, fit_quantiles=fit_quantiles)
+
+        if oof_residuals is not None and len(oof_residuals) > 1:
+            self.residual_std_ = max(float(np.std(oof_residuals)), 1e-4)
+        else:
+            pred_full = self.weights[0] * self.linear_model.predict(X_df, p_arr) + self.weights[1] * self.gb_model.predict(X_df, p_arr)
+            pred_ret = (pred_full - p_arr) / np.maximum(p_arr, 1e-6)
+            res = target_returns - pred_ret
+            self.residual_std_ = max(float(np.std(res)), 1e-4) if len(res) > 1 else 0.015
 
         self._fitted = True
         return self
@@ -175,6 +218,8 @@ class ConvexEnsembleForecaster(BaseForecaster):
         payload = {
             "model_version": self.model_version,
             "weights": self.weights,
+            "purge_gap": self.purge_gap,
+            "residual_std": getattr(self, "residual_std_", 0.015),
             "linear_model": self.linear_model,
             "gb_model": self.gb_model,
             "is_fitted": self._fitted,
@@ -202,7 +247,9 @@ class ConvexEnsembleForecaster(BaseForecaster):
             linear_forecaster=payload["linear_model"],
             gb_forecaster=payload["gb_model"],
             weights=payload["weights"],
+            purge_gap=payload.get("purge_gap", 0),
             model_version=payload.get("model_version", "1.0.0"),
         )
+        instance.residual_std_ = float(payload.get("residual_std", 0.015))
         instance._fitted = payload.get("is_fitted", True)
         return instance
