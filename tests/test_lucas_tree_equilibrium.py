@@ -1,5 +1,6 @@
 """Unit and integration tests for Robert E. Lucas Jr. (1978) Pure Exchange Tree Equilibrium Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -187,7 +188,7 @@ def test_cli_lucas_tree_execution():
     """Verify CLI invocation for lucas-tree command in standard and JSON modes."""
     # Test human-readable table
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "lucas-tree",
@@ -209,7 +210,7 @@ def test_cli_lucas_tree_execution():
 
     # Test JSON output
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "lucas-tree",

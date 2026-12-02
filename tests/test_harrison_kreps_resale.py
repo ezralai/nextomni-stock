@@ -1,5 +1,6 @@
 """Unit and integration tests for Harrison & Kreps (1978) Speculative Disagreement & Resale Option Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -191,7 +192,7 @@ def test_persist_harrison_kreps_record_sqlite(tmp_path):
 def test_cli_harrison_kreps_execution():
     """Verify CLI invocation for harrison-kreps command in standard and JSON modes."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "harrison-kreps",
@@ -208,7 +209,7 @@ def test_cli_harrison_kreps_execution():
     assert "Resale Option Premium" in res_table.stdout
 
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "harrison-kreps",

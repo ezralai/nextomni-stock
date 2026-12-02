@@ -1,5 +1,6 @@
 """Unit and integration tests for Holmstrom & Tirole (1997) Pledgeable Income & Credit Rationing Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -177,7 +178,7 @@ def test_persist_holmstrom_tirole_record_sqlite(tmp_path):
 def test_cli_holmstrom_tirole_table_execution():
     """Verify CLI invocation for holmstrom-tirole command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "holmstrom-tirole",
@@ -199,7 +200,7 @@ def test_cli_holmstrom_tirole_table_execution():
 def test_cli_holmstrom_tirole_json_execution():
     """Verify CLI invocation for holmstrom-tirole command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "holmstrom-tirole",

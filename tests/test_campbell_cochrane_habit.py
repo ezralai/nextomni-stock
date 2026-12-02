@@ -1,5 +1,6 @@
 """Unit and integration tests for Campbell & Cochrane (1999) External Habit Formation Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -156,7 +157,7 @@ def test_persist_campbell_cochrane_record_sqlite(tmp_path):
 def test_cli_habit_formation_table_execution():
     """Verify CLI invocation for habit-formation command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "habit-formation",
@@ -176,7 +177,7 @@ def test_cli_habit_formation_table_execution():
 def test_cli_habit_formation_json_execution():
     """Verify CLI invocation for habit-formation command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "habit-formation",

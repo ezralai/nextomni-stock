@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Amihud & Mendelson (1986) Clientele Asset Pricing Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -162,7 +163,7 @@ def test_persist_amihud_mendelson_record_sqlite(tmp_path):
 def test_cli_amihud_mendelson_table_execution():
     """Verify CLI execution for amihud-mendelson command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "amihud-mendelson",
@@ -182,7 +183,7 @@ def test_cli_amihud_mendelson_table_execution():
 def test_cli_amihud_mendelson_json_execution():
     """Verify CLI execution for amihud-mendelson command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "amihud-mendelson",

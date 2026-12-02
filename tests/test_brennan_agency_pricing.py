@@ -1,5 +1,6 @@
 """Unit and integration tests for Michael J. Brennan (1998) Two-Beta Agency Asset Pricing Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -189,7 +190,7 @@ def test_persist_brennan_agency_record_sqlite(tmp_path):
 def test_cli_brennan_agency_execution():
     """Verify CLI invocation for brennan-agency command in standard and JSON modes."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "brennan-agency",
@@ -210,7 +211,7 @@ def test_cli_brennan_agency_execution():
     assert "Agency Distortion Spread" in res_table.stdout
 
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "brennan-agency",

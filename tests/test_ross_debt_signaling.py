@@ -1,5 +1,6 @@
 """Unit and integration tests for Stephen A. Ross (1977) Debt Incentive Signaling Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -168,7 +169,7 @@ def test_persist_ross_signaling_record_sqlite(tmp_path):
 def test_cli_debt_signaling_table_execution():
     """Verify CLI invocation for debt-signaling command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "debt-signaling",
@@ -190,7 +191,7 @@ def test_cli_debt_signaling_table_execution():
 def test_cli_debt_signaling_json_execution():
     """Verify CLI invocation for debt-signaling command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "debt-signaling",

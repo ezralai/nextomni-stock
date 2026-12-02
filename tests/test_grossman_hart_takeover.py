@@ -1,5 +1,6 @@
 """Unit and integration tests for Grossman & Hart (1980) Takeover Bids & Free-Rider Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -179,7 +180,7 @@ def test_persist_grossman_hart_record_sqlite(tmp_path):
 def test_cli_takeover_bid_table_execution():
     """Verify CLI invocation for takeover-bid command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "takeover-bid",
@@ -203,7 +204,7 @@ def test_cli_takeover_bid_table_execution():
 def test_cli_takeover_bid_json_execution():
     """Verify CLI invocation for takeover-bid command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "takeover-bid",

@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Dixit (1989) Entry-Exit Hysteresis Band Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -200,7 +201,7 @@ def test_persist_dixit_hysteresis_record_sqlite(tmp_path):
 def test_cli_entry_exit_table_and_json_execution():
     """Verify CLI execution for entry-exit command in both table and --json modes."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "entry-exit",
@@ -217,7 +218,7 @@ def test_cli_entry_exit_table_and_json_execution():
     assert "Hysteresis Band Width" in res_table.stdout
 
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "entry-exit",

@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Berk & Green (2004) Rational Fund Flows Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -192,7 +193,7 @@ def test_persist_berk_green_record_sqlite(tmp_path):
 def test_cli_fund_flows_table_and_json_execution():
     """Verify CLI execution for fund-flows command in both table and --json modes."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "fund-flows",
@@ -209,7 +210,7 @@ def test_cli_fund_flows_table_and_json_execution():
     assert "Equilibrium AUM q*" in res_table.stdout
 
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "fund-flows",

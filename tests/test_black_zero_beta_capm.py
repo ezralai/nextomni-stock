@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Fischer Black (1972) Zero-Beta CAPM Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -175,7 +176,7 @@ def test_persist_black_zero_beta_record_sqlite(tmp_path):
 def test_cli_zero_beta_table_execution():
     """Verify CLI execution for zero-beta command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "zero-beta",
@@ -195,7 +196,7 @@ def test_cli_zero_beta_table_execution():
 def test_cli_zero_beta_json_execution():
     """Verify CLI execution for zero-beta command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "zero-beta",

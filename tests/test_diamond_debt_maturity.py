@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Douglas W. Diamond (1991) Debt Maturity Structure Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -195,7 +196,7 @@ def test_persist_diamond_maturity_record_sqlite(tmp_path):
 def test_cli_debt_maturity_table_execution():
     """Verify CLI execution for debt-maturity command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "debt-maturity",
@@ -215,7 +216,7 @@ def test_cli_debt_maturity_table_execution():
 def test_cli_debt_maturity_json_execution():
     """Verify CLI execution for debt-maturity command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "debt-maturity",

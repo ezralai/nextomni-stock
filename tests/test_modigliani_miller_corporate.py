@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Modigliani & Miller (1958, 1961, 1963) Corporate Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -189,7 +190,7 @@ def test_persist_modigliani_miller_record_sqlite(tmp_path):
 def test_cli_modigliani_miller_table_execution():
     """Verify CLI execution for modigliani-miller command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "modigliani-miller",
@@ -209,7 +210,7 @@ def test_cli_modigliani_miller_table_execution():
 def test_cli_modigliani_miller_json_execution():
     """Verify CLI execution for modigliani-miller command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "modigliani-miller",

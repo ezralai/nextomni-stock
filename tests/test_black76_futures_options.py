@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Fischer Black (1976) Futures Option Pricing Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import math
@@ -180,7 +181,7 @@ def test_persist_black76_record_sqlite(tmp_path):
 def test_cli_futures_option_table_execution():
     """Verify CLI execution for futures-option command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "futures-option",
@@ -200,7 +201,7 @@ def test_cli_futures_option_table_execution():
 def test_cli_futures_option_json_execution():
     """Verify CLI execution for futures-option command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "futures-option",

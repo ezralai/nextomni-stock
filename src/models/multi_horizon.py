@@ -13,7 +13,6 @@ from datetime import datetime
 import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
-import exchange_calendars as xcals
 import joblib
 import pandas as pd
 
@@ -27,6 +26,7 @@ from src.config import (
 )
 from src.analytics.probability import calculate_directional_probability
 from src.data.db import get_observations
+from src.data.session_status import get_exchange_calendar
 from src.evaluation.metrics import (
     calculate_all_metrics,
     calculate_diebold_mariano_test,
@@ -205,7 +205,7 @@ class MultiHorizonForecaster:
             raise ValueError(f"Unsupported exchange '{exchange}'")
 
         cfg = SUPPORTED_EXCHANGES[exchange]
-        cal = xcals.get_calendar(exchange)
+        cal = get_exchange_calendar(exchange)
 
         # Feature vector for the latest observation
         feature_df, feat_cols = build_feature_matrix(

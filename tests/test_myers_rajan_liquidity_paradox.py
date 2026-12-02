@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Myers & Rajan (1998) Paradox of Liquidity Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -180,7 +181,7 @@ def test_persist_myers_rajan_record_sqlite(tmp_path):
 def test_cli_liquidity_paradox_table_execution():
     """Verify CLI execution for liquidity-paradox command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "liquidity-paradox",
@@ -200,7 +201,7 @@ def test_cli_liquidity_paradox_table_execution():
 def test_cli_liquidity_paradox_json_execution():
     """Verify CLI execution for liquidity-paradox command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "liquidity-paradox",

@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Cox, Ross & Rubinstein (1979) Binomial Option Pricing Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import math
@@ -248,7 +249,7 @@ def test_persist_binomial_option_record_sqlite(tmp_path):
 def test_cli_binomial_option_table_execution():
     """Verify CLI execution for binomial-option in formatted table output mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "binomial-option",
@@ -272,7 +273,7 @@ def test_cli_binomial_option_table_execution():
 def test_cli_binomial_option_json_execution():
     """Verify CLI execution for binomial-option with --json output flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "binomial-option",

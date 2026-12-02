@@ -1,5 +1,6 @@
 """Unit and integration tests for Hayne E. Leland (1994) Endogenous Default & Optimal Capital Structure Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -191,7 +192,7 @@ def test_persist_leland_record_sqlite(tmp_path):
 def test_cli_leland_table_execution():
     """Verify CLI invocation for leland-default command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "leland-default",
@@ -215,7 +216,7 @@ def test_cli_leland_table_execution():
 def test_cli_leland_json_execution():
     """Verify CLI invocation for leland-default command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "leland-default",

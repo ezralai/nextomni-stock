@@ -304,11 +304,39 @@ def save_observations(
         if col not in df.columns:
             raise ValueError(f"Missing required column in observations DataFrame: '{col}'")
 
+    records = [
+        (
+            str(ticker),
+            str(exchange),
+            str(session_date),
+            float(open_p),
+            float(high_p),
+            float(low_p),
+            float(close_p),
+            float(adj_close_p),
+            int(volume),
+            str(data_status),
+            str(provider),
+        )
+        for ticker, exchange, session_date, open_p, high_p, low_p, close_p, adj_close_p, volume, data_status, provider in zip(
+            df["ticker"],
+            df["exchange"],
+            df["session_date"],
+            df["open"],
+            df["high"],
+            df["low"],
+            df["close"],
+            df["adj_close"],
+            df["volume"],
+            df["data_status"],
+            df["provider"],
+        )
+    ]
+
     conn = get_connection(db_path)
-    rows_affected = 0
-    with conn:
-        for _, row in df.iterrows():
-            conn.execute(
+    try:
+        with conn:
+            conn.executemany(
                 """
                 INSERT INTO market_observations (
                     ticker, exchange, session_date, open, high, low, close, adj_close, volume, data_status, provider
@@ -324,23 +352,11 @@ def save_observations(
                     provider=excluded.provider,
                     retrieved_at=CURRENT_TIMESTAMP;
                 """,
-                (
-                    row["ticker"],
-                    row["exchange"],
-                    str(row["session_date"]),
-                    float(row["open"]),
-                    float(row["high"]),
-                    float(row["low"]),
-                    float(row["close"]),
-                    float(row["adj_close"]),
-                    int(row["volume"]),
-                    str(row["data_status"]),
-                    str(row["provider"]),
-                ),
+                records,
             )
-            rows_affected += 1
-    conn.close()
-    return rows_affected
+    finally:
+        conn.close()
+    return len(records)
 
 
 def get_observations(
@@ -452,27 +468,35 @@ def save_corporate_actions(
     if actions_df.empty:
         return 0
 
+    records = [
+        (
+            str(ticker),
+            str(action_type).upper(),
+            str(action_date),
+            float(value),
+        )
+        for action_type, action_date, value in zip(
+            actions_df["action_type"],
+            actions_df["action_date"],
+            actions_df["value"],
+        )
+    ]
+
     conn = get_connection(db_path)
-    count = 0
-    with conn:
-        for _, row in actions_df.iterrows():
-            conn.execute(
+    try:
+        with conn:
+            conn.executemany(
                 """
                 INSERT INTO corporate_actions (ticker, action_type, action_date, value)
                 VALUES (?, ?, ?, ?)
                 ON CONFLICT(ticker, action_type, action_date) DO UPDATE SET
                     value=excluded.value;
                 """,
-                (
-                    ticker,
-                    str(row["action_type"]).upper(),
-                    str(row["action_date"]),
-                    float(row["value"]),
-                ),
+                records,
             )
-            count += 1
-    conn.close()
-    return count
+    finally:
+        conn.close()
+    return len(records)
 
 
 def save_prediction(

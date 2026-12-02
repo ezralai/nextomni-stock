@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Black & Cox (1976) First-Passage Covenant Credit Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import math
@@ -201,7 +202,7 @@ def test_persist_black_cox_record_sqlite(tmp_path):
 def test_cli_black_cox_table_execution():
     """Verify CLI execution for black-cox command in table output mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "black-cox",
@@ -223,7 +224,7 @@ def test_cli_black_cox_table_execution():
 def test_cli_black_cox_json_execution():
     """Verify CLI execution for black-cox command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "black-cox",

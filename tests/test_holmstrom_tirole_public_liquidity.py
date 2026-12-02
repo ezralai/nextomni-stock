@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Holmström & Tirole (1998) Private & Public Supply of Liquidity."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -165,7 +166,7 @@ def test_persist_public_liquidity_record_sqlite(tmp_path):
 def test_cli_public_liquidity_table_execution():
     """Verify CLI execution for public-liquidity command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "public-liquidity",
@@ -185,7 +186,7 @@ def test_cli_public_liquidity_table_execution():
 def test_cli_public_liquidity_json_execution():
     """Verify CLI execution for public-liquidity command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "public-liquidity",

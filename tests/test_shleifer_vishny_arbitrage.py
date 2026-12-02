@@ -1,5 +1,6 @@
 """Unit and integration tests for Andrei Shleifer & Robert W. Vishny (1997) Limits of Arbitrage Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -185,7 +186,7 @@ def test_persist_shleifer_vishny_record_sqlite(tmp_path):
 def test_cli_shleifer_vishny_execution():
     """Verify CLI invocation for shleifer-vishny command in standard and JSON modes."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "shleifer-vishny",
@@ -204,7 +205,7 @@ def test_cli_shleifer_vishny_execution():
     assert "Forced Fire-Sale Liquidation" in res_table.stdout
 
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "shleifer-vishny",

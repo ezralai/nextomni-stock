@@ -1,5 +1,6 @@
 """Unit and integration tests for Stewart C. Myers (1977) Debt Overhang & Real Growth Option Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -185,7 +186,7 @@ def test_persist_myers_overhang_record_sqlite(tmp_path):
 def test_cli_debt_overhang_table_execution():
     """Verify CLI invocation for debt-overhang command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "debt-overhang",
@@ -209,7 +210,7 @@ def test_cli_debt_overhang_table_execution():
 def test_cli_debt_overhang_json_execution():
     """Verify CLI invocation for debt-overhang command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "debt-overhang",

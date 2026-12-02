@@ -1,5 +1,6 @@
 """Unit and integration tests for Hansen & Jagannathan (1991, 1997) SDF Bounds & Distance Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -200,7 +201,7 @@ def test_persist_hansen_jagannathan_record_sqlite(tmp_path):
 def test_cli_hansen_jagannathan_table_execution():
     """Verify CLI invocation for hansen-jagannathan command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "hansen-jagannathan",
@@ -220,7 +221,7 @@ def test_cli_hansen_jagannathan_table_execution():
 def test_cli_hansen_jagannathan_json_execution():
     """Verify CLI invocation for hansen-jagannathan command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "hansen-jagannathan",

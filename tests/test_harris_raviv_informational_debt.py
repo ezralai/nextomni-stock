@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Harris & Raviv (1990) Informational Role of Debt Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -169,7 +170,7 @@ def test_persist_harris_raviv_record_sqlite(tmp_path):
 def test_cli_informational_debt_table_execution():
     """Verify CLI execution for informational-debt command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "informational-debt",
@@ -189,7 +190,7 @@ def test_cli_informational_debt_table_execution():
 def test_cli_informational_debt_json_execution():
     """Verify CLI execution for informational-debt command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "informational-debt",

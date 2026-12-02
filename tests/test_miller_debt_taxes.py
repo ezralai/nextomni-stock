@@ -1,5 +1,6 @@
 """Unit and integration tests for Merton H. Miller (1977) Debt & Taxes Clientele Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -180,7 +181,7 @@ def test_persist_miller_tax_record_sqlite(tmp_path):
 def test_cli_debt_taxes_table_execution():
     """Verify CLI invocation for debt-taxes command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "debt-taxes",
@@ -206,7 +207,7 @@ def test_cli_debt_taxes_table_execution():
 def test_cli_debt_taxes_json_execution():
     """Verify CLI invocation for debt-taxes command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "debt-taxes",

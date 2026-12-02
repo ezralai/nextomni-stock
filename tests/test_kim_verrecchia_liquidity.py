@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Kim & Verrecchia (1991, 1994) Announcement Liquidity Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -171,7 +172,7 @@ def test_persist_kim_verrecchia_record_sqlite(tmp_path):
 def test_cli_announcement_liquidity_table_and_json_execution():
     """Verify CLI execution for announcement-liquidity in both table and --json modes."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "announcement-liquidity",
@@ -188,7 +189,7 @@ def test_cli_announcement_liquidity_table_and_json_execution():
     assert "Illiquidity Surge" in res_table.stdout
 
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "announcement-liquidity",

@@ -6,12 +6,19 @@ including Bursa Malaysia's official midday lunch break and NYSE pre/post-market 
 
 from dataclasses import dataclass
 from datetime import datetime, time
-from typing import Optional
+from functools import lru_cache
+from typing import Any, Optional
 from zoneinfo import ZoneInfo
 import pandas as pd
 import exchange_calendars as xcals
 
 from src.config import SUPPORTED_EXCHANGES
+
+
+@lru_cache(maxsize=8)
+def get_exchange_calendar(exchange: str) -> Any:
+    """Return a cached exchange_calendars instance for the given MIC code."""
+    return xcals.get_calendar(exchange)
 
 # Operational Status Constants
 STATUS_OPEN = "OPEN"

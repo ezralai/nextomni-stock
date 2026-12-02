@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Blanchard & Watson (1982) Rational Speculative Bubbles."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -192,7 +193,7 @@ def test_persist_blanchard_watson_record_sqlite(tmp_path):
 def test_cli_rational_bubble_table_execution():
     """Verify CLI execution for rational-bubble command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "rational-bubble",
@@ -214,7 +215,7 @@ def test_cli_rational_bubble_table_execution():
 def test_cli_rational_bubble_json_execution():
     """Verify CLI execution for rational-bubble command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "rational-bubble",

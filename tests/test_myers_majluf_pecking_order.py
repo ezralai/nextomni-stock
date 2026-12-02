@@ -1,5 +1,6 @@
 """Unit and integration tests for Stewart C. Myers & Nicholas S. Majluf (1984) Pecking Order Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -200,7 +201,7 @@ def test_persist_myers_majluf_record_sqlite(tmp_path):
 def test_cli_myers_majluf_execution():
     """Verify CLI invocation for myers-majluf command in standard and JSON modes."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "myers-majluf",
@@ -223,7 +224,7 @@ def test_cli_myers_majluf_execution():
     assert "Dilution Transfer to New Shs" in res_table.stdout
 
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "myers-majluf",

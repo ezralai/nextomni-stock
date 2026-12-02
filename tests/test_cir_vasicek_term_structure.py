@@ -1,5 +1,6 @@
 """Unit and integration tests for CIR (1985) & Vasicek (1977) Affine Term Structure Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -206,7 +207,7 @@ def test_persist_term_structure_record_sqlite(tmp_path):
 def test_cli_term_structure_table_execution():
     """Verify CLI invocation for term-structure command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "term-structure",
@@ -228,7 +229,7 @@ def test_cli_term_structure_table_execution():
 def test_cli_term_structure_json_execution():
     """Verify CLI invocation for term-structure command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "term-structure",

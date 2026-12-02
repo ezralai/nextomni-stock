@@ -1,5 +1,6 @@
 """Unit and integration tests for Michael C. Jensen & William H. Meckling (1976) Agency Costs Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -172,7 +173,7 @@ def test_persist_jensen_meckling_record_sqlite(tmp_path):
 def test_cli_jensen_meckling_table_execution():
     """Verify CLI invocation for jensen-meckling command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "jensen-meckling",
@@ -196,7 +197,7 @@ def test_cli_jensen_meckling_table_execution():
 def test_cli_jensen_meckling_json_execution():
     """Verify CLI invocation for jensen-meckling command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "jensen-meckling",

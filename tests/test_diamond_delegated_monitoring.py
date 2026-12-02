@@ -1,5 +1,6 @@
 """Unit and integration tests for Douglas W. Diamond (1984) Delegated Monitoring Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -183,7 +184,7 @@ def test_persist_diamond_monitoring_record_sqlite(tmp_path):
 def test_cli_delegated_monitoring_table_execution():
     """Verify CLI invocation for delegated-monitoring command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "delegated-monitoring",
@@ -203,7 +204,7 @@ def test_cli_delegated_monitoring_table_execution():
 def test_cli_delegated_monitoring_json_execution():
     """Verify CLI invocation for delegated-monitoring command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "delegated-monitoring",

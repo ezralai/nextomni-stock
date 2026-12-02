@@ -1,5 +1,6 @@
 """Unit and integration tests for Aghion & Bolton (1992) / Hart & Moore (1994) Control Rights & Strategic Default Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -191,7 +192,7 @@ def test_persist_aghion_bolton_record_sqlite(tmp_path):
 def test_cli_aghion_bolton_execution():
     """Verify CLI invocation for aghion-bolton command in standard and JSON modes."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "aghion-bolton",
@@ -212,7 +213,7 @@ def test_cli_aghion_bolton_execution():
     assert "Strategic Default" in res_table.stdout
 
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "aghion-bolton",

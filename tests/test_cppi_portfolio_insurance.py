@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for Black & Jones (1987) CPPI & TIPP Portfolio Insurance Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -187,7 +188,7 @@ def test_persist_cppi_insurance_record_sqlite(tmp_path):
 def test_cli_cppi_table_execution():
     """Verify CLI execution for cppi command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "cppi",
@@ -209,7 +210,7 @@ def test_cli_cppi_table_execution():
 def test_cli_cppi_json_execution():
     """Verify CLI execution for cppi command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "cppi",

@@ -7,7 +7,6 @@ and local SQLite persistence for NYSE and Bursa Malaysia stocks.
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-import exchange_calendars as xcals
 import pandas as pd
 
 from src.config import DATABASE_PATH, SUPPORTED_EXCHANGES
@@ -19,6 +18,7 @@ from src.data.db import (
     save_raw_payload,
     upsert_stock,
 )
+from src.data.session_status import get_exchange_calendar
 from src.data.yfinance_provider import YahooFinanceProvider
 from src.security.validators import validate_ohlc_integrity
 import logging
@@ -94,7 +94,7 @@ class DataPipeline:
 
         # 4. Exchange Calendar Cross-Reference
         # Identify if any observed dates fall on known non-trading days or holidays
-        calendar = xcals.get_calendar(exchange)
+        calendar = get_exchange_calendar(exchange)
         min_date = cleaned["session_date"].iloc[0]
         max_date = cleaned["session_date"].iloc[-1]
 

@@ -1,5 +1,6 @@
 """Unit and integration tests for Glosten & Milgrom (1985) Sequential Trade Spread Engine."""
 
+import sys
 import json
 import sqlite3
 import subprocess
@@ -179,7 +180,7 @@ def test_persist_glosten_milgrom_record_sqlite(tmp_path):
 def test_cli_glosten_milgrom_table_execution():
     """Verify CLI invocation for glosten-milgrom command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "glosten-milgrom",
@@ -201,7 +202,7 @@ def test_cli_glosten_milgrom_table_execution():
 def test_cli_glosten_milgrom_json_execution():
     """Verify CLI invocation for glosten-milgrom command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "glosten-milgrom",

@@ -1,6 +1,7 @@
 """Unit & CLI integration tests for McDonald & Siegel (1986) Value of Waiting Engine."""
 
 from __future__ import annotations
+import sys
 
 import json
 import sqlite3
@@ -222,7 +223,7 @@ def test_persist_mcdonald_siegel_record_sqlite(tmp_path):
 def test_cli_waiting_to_invest_table_execution():
     """Verify CLI execution for waiting-to-invest command in formatted table mode."""
     cmd_table = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "waiting-to-invest",
@@ -244,7 +245,7 @@ def test_cli_waiting_to_invest_table_execution():
 def test_cli_waiting_to_invest_json_execution():
     """Verify CLI execution for waiting-to-invest command with --json flag."""
     cmd_json = [
-        ".venv/bin/python3",
+        sys.executable,
         "-m",
         "src.cli",
         "waiting-to-invest",
