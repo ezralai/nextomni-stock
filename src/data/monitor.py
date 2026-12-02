@@ -13,6 +13,7 @@ from src.config import INITIAL_TICKERS, SUPPORTED_EXCHANGES
 from src.data.base_provider import BaseMarketDataProvider
 from src.data.session_status import ExchangeSessionEngine, SessionStatusInfo
 from src.data.twelve_data_provider import TwelveDataProvider
+from src.security.validators import validate_exchange, validate_ticker
 
 
 @dataclass(frozen=True)
@@ -55,11 +56,11 @@ class MarketMonitorService:
         force_refresh: bool = False,
     ) -> MarketQuote:
         """Fetch quote enriched with exchange operational status and latency labeling."""
-        clean_ticker = ticker.strip().upper()
-        clean_exchange = exchange.strip().upper()
+        clean_ticker = validate_ticker(ticker)
+        clean_exchange = validate_exchange(exchange)
         cache_key = (clean_ticker, clean_exchange)
 
-        now = time.time()
+        now = time.monotonic()
         if not force_refresh and cache_key in self._cache:
             timestamp, cached_quote = self._cache[cache_key]
             if now - timestamp < self.cache_ttl:

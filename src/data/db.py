@@ -595,6 +595,23 @@ def get_predictions(
     return df
 
 
+def get_unresolved_predictions(
+    db_path: Optional[Path] = None,
+) -> pd.DataFrame:
+    """Retrieve only unresolved (PENDING or AWAITING_ACTUAL) predictions via indexed SQL filter."""
+    conn = get_connection(db_path)
+    try:
+        query = """
+            SELECT p.*
+            FROM predictions p
+            WHERE p.status IN (?, ?)
+            ORDER BY p.target_session_date ASC, p.created_at ASC;
+        """
+        return pd.read_sql_query(query, conn, params=["PENDING", "AWAITING_ACTUAL"])
+    finally:
+        conn.close()
+
+
 def update_prediction_status(
     prediction_id: str,
     new_status: str,

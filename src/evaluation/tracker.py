@@ -7,8 +7,7 @@ Implements immutable prediction recording, lifecycle state transitions
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-import exchange_calendars as xcals
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
@@ -26,6 +25,7 @@ from src.data.db import (
     get_connection,
     get_observations,
     get_predictions,
+    get_unresolved_predictions,
     init_db,
     save_observations,
     save_prediction,
@@ -33,6 +33,13 @@ from src.data.db import (
     update_prediction_status,
 )
 from src.data.yfinance_provider import YahooFinanceProvider
+from src.security.validators import (
+    SecurityValidationError,
+    assert_finite_number,
+    validate_exchange,
+    validate_session_date,
+    validate_ticker,
+)
 
 
 class PredictionTracker:
@@ -63,27 +70,33 @@ class PredictionTracker:
         upper_bound: Optional[float] = None,
         confidence_level: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Create and store an immutable prediction record."""
-        if exchange not in SUPPORTED_EXCHANGES:
-            raise ValueError(f"Unsupported exchange '{exchange}'")
+        """Create and store an immutable prediction record with strict input validation."""
+        val_ticker = validate_ticker(ticker)
+        val_exchange = validate_exchange(exchange)
+        val_origin_session = validate_session_date(forecast_origin_session)
+        val_target_session = validate_session_date(target_session_date)
+        val_origin_price = assert_finite_number(origin_price, "origin_price")
+        val_predicted_price = assert_finite_number(predicted_price, "predicted_price")
+        if val_origin_price <= 0 or val_predicted_price <= 0:
+            raise SecurityValidationError("origin_price and predicted_price must be strictly positive.")
 
-        cfg = SUPPORTED_EXCHANGES[exchange]
+        cfg = SUPPORTED_EXCHANGES[val_exchange]
         prediction_id = str(uuid.uuid4())
         horizon_type = f"{horizon_sessions}_SESSION" if horizon_sessions == 1 else f"{horizon_sessions}_SESSIONS"
         now_ts = datetime.now().isoformat()
 
         record = {
             "prediction_id": prediction_id,
-            "ticker": ticker,
-            "exchange": exchange,
+            "ticker": val_ticker,
+            "exchange": val_exchange,
             "currency": cfg.currency,
             "forecast_origin_timestamp": now_ts,
-            "forecast_origin_session": forecast_origin_session,
-            "origin_price": float(origin_price),
+            "forecast_origin_session": val_origin_session,
+            "origin_price": val_origin_price,
             "horizon_type": horizon_type,
             "horizon_sessions": int(horizon_sessions),
-            "target_session_date": target_session_date,
-            "predicted_price": float(predicted_price),
+            "target_session_date": val_target_session,
+            "predicted_price": val_predicted_price,
             "lower_bound": float(lower_bound) if lower_bound is not None else None,
             "upper_bound": float(upper_bound) if upper_bound is not None else None,
             "confidence_level": float(confidence_level) if confidence_level is not None else None,
@@ -101,15 +114,11 @@ class PredictionTracker:
         """Evaluate all eligible pending predictions against actual market observations.
 
         Idempotent: Can be executed repeatedly without corrupting or duplicating evaluations.
+        Uses indexed SQL filtering and per-batch (ticker, target_date) lookup memoization.
         """
-        pending_df = get_predictions(db_path=self.db_path)
-        if pending_df.empty:
+        unresolved = get_unresolved_predictions(db_path=self.db_path)
+        if unresolved.empty:
             return {"evaluated": 0, "awaiting": 0, "pending": 0, "failed": 0}
-
-        # Filter for predictions that need evaluation
-        unresolved = pending_df[
-            pending_df["status"].isin([STATUS_PENDING, STATUS_AWAITING_ACTUAL])
-        ]
 
         evaluated_count = 0
         awaiting_count = 0
@@ -117,6 +126,7 @@ class PredictionTracker:
         failed_count = 0
 
         today_str = datetime.now().strftime("%Y-%m-%d")
+        price_cache: Dict[Tuple[str, str], Tuple[Optional[float], str]] = {}
 
         for _, pred in unresolved.iterrows():
             pred_id = pred["prediction_id"]
@@ -131,39 +141,43 @@ class PredictionTracker:
                 pending_count += 1
                 continue
 
-            # 2. Check if actual observation already exists in SQLite
-            obs_df = get_observations(
-                ticker=ticker,
-                start_date=target_date,
-                end_date=target_date,
-                db_path=self.db_path,
-            )
-
-            actual_price: Optional[float] = None
-            if not obs_df.empty and not pd.isna(obs_df[PRICE_COLUMN].iloc[0]):
-                actual_price = float(obs_df[PRICE_COLUMN].iloc[0])
-                source = "SQLite_Cache"
+            # 2. Resolve actual price (memoized per (ticker, target_date) within batch)
+            cache_key = (ticker, target_date)
+            if cache_key in price_cache:
+                actual_price, source = price_cache[cache_key]
             else:
-                # 3. Query provider to see if target session is available
-                try:
-                    end_fetch = (pd.Timestamp(target_date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-                    fetched_df, _ = self.provider.fetch_historical_data(
-                        ticker=ticker,
-                        exchange=exchange,
-                        start_date=target_date,
-                        end_date=end_fetch,
-                    )
-                    if not fetched_df.empty:
-                        save_observations(fetched_df, db_path=self.db_path)
-                        # Find the exact row for target_date
-                        target_row = fetched_df[fetched_df["session_date"] == target_date]
-                        if not target_row.empty:
-                            actual_price = float(target_row[PRICE_COLUMN].iloc[0])
-                            source = self.provider.name
-                        else:
-                            actual_price = None
-                except Exception:
-                    actual_price = None
+                obs_df = get_observations(
+                    ticker=ticker,
+                    start_date=target_date,
+                    end_date=target_date,
+                    db_path=self.db_path,
+                )
+
+                actual_price = None
+                source = "SQLite_Cache"
+                if not obs_df.empty and not pd.isna(obs_df[PRICE_COLUMN].iloc[0]):
+                    actual_price = float(obs_df[PRICE_COLUMN].iloc[0])
+                    source = "SQLite_Cache"
+                else:
+                    # 3. Query provider to see if target session is available
+                    try:
+                        end_fetch = (pd.Timestamp(target_date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+                        fetched_df, _ = self.provider.fetch_historical_data(
+                            ticker=ticker,
+                            exchange=exchange,
+                            start_date=target_date,
+                            end_date=end_fetch,
+                        )
+                        if not fetched_df.empty:
+                            save_observations(fetched_df, db_path=self.db_path)
+                            target_row = fetched_df[fetched_df["session_date"] == target_date]
+                            if not target_row.empty:
+                                actual_price = float(target_row[PRICE_COLUMN].iloc[0])
+                                source = self.provider.name
+                    except Exception:
+                        actual_price = None
+
+                price_cache[cache_key] = (actual_price, source)
 
 
             # 4. If actual price is still unavailable, mark as awaiting

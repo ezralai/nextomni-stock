@@ -50,14 +50,14 @@ class ProviderQuotaTracker:
             True if permitted and token recorded; False if rate limit reached.
         """
         with self._lock:
-            now = time.time()
-            self._purge_stale(now)
+            now_mono = time.monotonic()
+            self._purge_stale(now_mono)
             if len(self._timestamps) >= self.max_requests_per_minute:
                 return False
 
-            self._timestamps.append(now)
+            self._timestamps.append(now_mono)
             self._total_requests += 1
-            self._last_request_time = now
+            self._last_request_time = time.time()
             return True
 
     def record_failover(self) -> None:
@@ -68,8 +68,8 @@ class ProviderQuotaTracker:
     def get_telemetry(self) -> QuotaTelemetryReceipt:
         """Retrieve point-in-time quota utilization and health telemetry."""
         with self._lock:
-            now = time.time()
-            self._purge_stale(now)
+            now_mono = time.monotonic()
+            self._purge_stale(now_mono)
             current_window = len(self._timestamps)
             remaining = max(0, self.max_requests_per_minute - current_window)
             throttled = current_window >= self.max_requests_per_minute

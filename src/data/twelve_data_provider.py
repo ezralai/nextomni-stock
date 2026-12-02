@@ -12,7 +12,7 @@ import pandas as pd
 
 from src.config import FEED_DELAYED, FEED_EOD, FEED_REALTIME, SUPPORTED_EXCHANGES
 from src.data.base_provider import BaseMarketDataProvider
-from src.data.rate_limiter import ProviderQuotaTracker
+from src.data.rate_limiter import ProviderQuotaTracker, get_quota_tracker
 from src.data.yfinance_provider import YahooFinanceProvider
 
 
@@ -24,13 +24,19 @@ class TwelveDataProvider(BaseMarketDataProvider):
         api_key: Optional[str] = None,
         max_requests_per_minute: int = 8,
         fallback_provider: Optional[BaseMarketDataProvider] = None,
+        quota_tracker: Optional[ProviderQuotaTracker] = None,
     ):
-        self.api_key = api_key or os.getenv("NEXTOMNI_STOCK_TWELVE_DATA_API_KEY", "")
+        self.api_key = api_key if api_key is not None else os.getenv("NEXTOMNI_STOCK_TWELVE_DATA_API_KEY", "")
         self.max_requests_per_minute = max_requests_per_minute
         self.fallback = fallback_provider or YahooFinanceProvider()
-        self.quota_tracker = ProviderQuotaTracker(
-            provider="TwelveData", max_requests_per_minute=max_requests_per_minute
-        )
+        if quota_tracker is not None:
+            self.quota_tracker = quota_tracker
+        elif max_requests_per_minute == 8:
+            self.quota_tracker = get_quota_tracker("TwelveData", max_requests_per_minute=8)
+        else:
+            self.quota_tracker = ProviderQuotaTracker(
+                provider="TwelveData", max_requests_per_minute=max_requests_per_minute
+            )
 
     @property
     def name(self) -> str:
@@ -73,11 +79,13 @@ class TwelveDataProvider(BaseMarketDataProvider):
             return fb_quote
 
         symbol = self._resolve_symbol(ticker, exchange)
-        url = f"https://api.twelvedata.com/quote?symbol={symbol}&apikey={self.api_key}"
+        url = "https://api.twelvedata.com/quote"
+        params = {"symbol": symbol}
+        headers = {"Authorization": f"apikey {self.api_key}"}
 
         try:
             self._record_request()
-            resp = requests.get(url, timeout=5)
+            resp = requests.get(url, params=params, headers=headers, timeout=5)
             if resp.status_code != 200:
                 self.quota_tracker.record_failover()
                 fb_quote = self.fallback.fetch_latest_quote(ticker, exchange)
@@ -88,7 +96,8 @@ class TwelveDataProvider(BaseMarketDataProvider):
             # Handle Twelve Data error responses
             if "code" in data and data.get("status") == "error":
                 fb_quote = self.fallback.fetch_latest_quote(ticker, exchange)
-                fb_quote["note"] = f"Twelve Data message: {data.get('message')}; fallback applied."
+                err_msg = str(data.get("message", "API error")).replace(self.api_key, "***")
+                fb_quote["note"] = f"Twelve Data message: {err_msg}; fallback applied."
                 return fb_quote
 
             # Successful real-time quote parsing
@@ -117,7 +126,8 @@ class TwelveDataProvider(BaseMarketDataProvider):
         except Exception as e:
             self.quota_tracker.record_failover()
             fb_quote = self.fallback.fetch_latest_quote(ticker, exchange)
-            fb_quote["note"] = f"Twelve Data exception ({str(e)}); fallback applied."
+            safe_err = str(e).replace(self.api_key, "***") if self.api_key else str(e)
+            fb_quote["note"] = f"Twelve Data exception ({safe_err}); fallback applied."
             return fb_quote
 
     def fetch_historical_data(
