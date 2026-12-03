@@ -17,7 +17,7 @@ from src.security.audit import (
     verify_evaluation_hash,
     verify_prediction_hash,
 )
-from src.security.validators import assert_finite_number
+from src.security.validators import assert_finite_number, validate_model_filepath
 
 
 def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
@@ -720,6 +720,7 @@ def verify_database_integrity(db_path: Optional[Path] = None) -> Dict[str, Any]:
 def backup_database(
     destination_path: Optional[Union[str, Path]] = None,
     db_path: Optional[Path] = None,
+    base_dir: Optional[Union[str, Path]] = None,
 ) -> Path:
     """Create an atomic, non-blocking online SQLite backup snapshot and verify integrity.
 
@@ -729,6 +730,7 @@ def backup_database(
     Args:
         destination_path: Path to target backup file. If None, saves to data/backups/stock_system_YYYYMMDD_HHMMSS.db.
         db_path: Source database path.
+        base_dir: Optional approved parent directory boundary for path-traversal containment.
 
     Returns:
         Path to the verified backup file.
@@ -744,17 +746,17 @@ def backup_database(
         timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
         target_path = backup_dir / f"stock_system_backup_{timestamp_str}.db"
     else:
-        target_path = Path(destination_path)
+        target_path = validate_model_filepath(destination_path, base_dir=base_dir)
         target_path.parent.mkdir(parents=True, exist_ok=True)
 
     src_conn = get_connection(source_path)
     dst_conn = sqlite3.connect(str(target_path))
-
-    with dst_conn:
-        src_conn.backup(dst_conn, pages=250)
-
-    dst_conn.close()
-    src_conn.close()
+    try:
+        with dst_conn:
+            src_conn.backup(dst_conn, pages=250)
+    finally:
+        dst_conn.close()
+        src_conn.close()
 
     # Cryptographically verify the backup snapshot
     audit_report = verify_database_integrity(target_path)

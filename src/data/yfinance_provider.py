@@ -3,16 +3,36 @@
 Retrieves historical OHLCV, dividends, and stock splits for NYSE and Bursa Malaysia.
 """
 
+import threading
+import time
 from typing import Any, Dict, Optional, Tuple
 import pandas as pd
 import yfinance as yf
 
 from src.config import FEED_DELAYED, FEED_EOD, SUPPORTED_EXCHANGES
 from src.data.base_provider import BaseMarketDataProvider
+from src.security.validators import validate_exchange, validate_session_date, validate_ticker
 
 
 class YahooFinanceProvider(BaseMarketDataProvider):
-    """Market data provider using yfinance."""
+    """Market data provider using yfinance with monotonic client-side TTL caching."""
+
+    def __init__(
+        self,
+        quote_ttl_seconds: int = 30,
+        history_ttl_seconds: int = 300,
+    ):
+        self.quote_ttl_seconds = max(0, int(quote_ttl_seconds))
+        self.history_ttl_seconds = max(0, int(history_ttl_seconds))
+        self._lock = threading.Lock()
+        self._quote_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
+        self._history_cache: Dict[Tuple[str, str, str, str], Tuple[float, pd.DataFrame, Dict[str, Any]]] = {}
+
+    def clear_cache(self) -> None:
+        """Clear in-memory TTL caches."""
+        with self._lock:
+            self._quote_cache.clear()
+            self._history_cache.clear()
 
     @property
     def name(self) -> str:
@@ -32,12 +52,25 @@ class YahooFinanceProvider(BaseMarketDataProvider):
         start_date: str,
         end_date: str,
     ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
-        """Fetch historical daily OHLCV observations."""
-        symbol = self._resolve_symbol(ticker, exchange)
+        """Fetch historical daily OHLCV observations with client-side TTL caching."""
+        clean_ticker = validate_ticker(ticker)
+        clean_exchange = validate_exchange(exchange)
+        clean_start = validate_session_date(start_date)
+        clean_end = validate_session_date(end_date)
+
+        cache_key = (clean_ticker, clean_exchange, clean_start, clean_end)
+        now = time.monotonic()
+        if self.history_ttl_seconds > 0:
+            with self._lock:
+                cached = self._history_cache.get(cache_key)
+                if cached is not None and (now - cached[0]) < self.history_ttl_seconds:
+                    return cached[1].copy(), dict(cached[2])
+
+        symbol = self._resolve_symbol(clean_ticker, clean_exchange)
         yf_ticker = yf.Ticker(symbol)
 
         # Download historical data including corporate actions
-        hist = yf_ticker.history(start=start_date, end=end_date, auto_adjust=False)
+        hist = yf_ticker.history(start=clean_start, end=clean_end, auto_adjust=False)
 
         if hist.empty:
             return pd.DataFrame(), {"error": "Empty dataset returned from Yahoo Finance", "symbol": symbol}
@@ -46,9 +79,9 @@ class YahooFinanceProvider(BaseMarketDataProvider):
         sample_records = hist.head(3).reset_index().astype(str).to_dict(orient="records")
         raw_payload = {
             "symbol": symbol,
-            "exchange": exchange,
-            "start_date": start_date,
-            "end_date": end_date,
+            "exchange": clean_exchange,
+            "start_date": clean_start,
+            "end_date": clean_end,
             "records_count": len(hist),
             "columns": list(hist.columns),
             "sample_head": sample_records,
@@ -93,11 +126,15 @@ class YahooFinanceProvider(BaseMarketDataProvider):
 
         df["data_status"] = FEED_EOD
         df["provider"] = self.name
-        df["ticker"] = ticker
-        df["exchange"] = exchange
+        df["ticker"] = clean_ticker
+        df["exchange"] = clean_exchange
 
         # Sort chronologically ascending
         df = df.sort_values("session_date", ascending=True).reset_index(drop=True)
+
+        if self.history_ttl_seconds > 0 and not df.empty:
+            with self._lock:
+                self._history_cache[cache_key] = (time.monotonic(), df.copy(), dict(raw_payload))
 
         return df, raw_payload
 
@@ -143,8 +180,19 @@ class YahooFinanceProvider(BaseMarketDataProvider):
         ticker: str,
         exchange: str,
     ) -> Dict[str, Any]:
-        """Fetch the latest available quote metadata."""
-        symbol = self._resolve_symbol(ticker, exchange)
+        """Fetch the latest available quote metadata with client-side TTL caching."""
+        clean_ticker = validate_ticker(ticker)
+        clean_exchange = validate_exchange(exchange)
+        cache_key = (clean_ticker, clean_exchange)
+
+        now = time.monotonic()
+        if self.quote_ttl_seconds > 0:
+            with self._lock:
+                cached = self._quote_cache.get(cache_key)
+                if cached is not None and (now - cached[0]) < self.quote_ttl_seconds:
+                    return dict(cached[1])
+
+        symbol = self._resolve_symbol(clean_ticker, clean_exchange)
         yf_ticker = yf.Ticker(symbol)
         info = yf_ticker.fast_info
 
@@ -154,9 +202,9 @@ class YahooFinanceProvider(BaseMarketDataProvider):
             change = last_price - prev_close
             pct_change = (change / prev_close) * 100 if prev_close > 0 else 0.0
 
-            return {
-                "ticker": ticker,
-                "exchange": exchange,
+            quote = {
+                "ticker": clean_ticker,
+                "exchange": clean_exchange,
                 "symbol": symbol,
                 "last_price": last_price,
                 "previous_close": prev_close,
@@ -166,10 +214,14 @@ class YahooFinanceProvider(BaseMarketDataProvider):
                 "status": FEED_DELAYED,
                 "provider": self.name,
             }
+            if self.quote_ttl_seconds > 0:
+                with self._lock:
+                    self._quote_cache[cache_key] = (time.monotonic(), dict(quote))
+            return quote
         except Exception as e:
             return {
-                "ticker": ticker,
-                "exchange": exchange,
+                "ticker": clean_ticker,
+                "exchange": clean_exchange,
                 "symbol": symbol,
                 "error": str(e),
                 "status": "UNAVAILABLE",
