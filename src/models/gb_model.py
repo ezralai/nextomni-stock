@@ -242,9 +242,15 @@ class GradientBoostingForecaster(BaseForecaster):
 
         return contributions
 
-    def save(self, file_path: Union[str, Path]) -> Path:
+    def save(
+        self,
+        file_path: Union[str, Path],
+        base_dir: Optional[Union[str, Path]] = None,
+    ) -> Path:
         """Persist trained model, quantile regressors, scaler, and hyperparameters to disk."""
-        path = Path(file_path)
+        from src.security.validators import validate_model_filepath
+
+        path = validate_model_filepath(file_path, base_dir=base_dir)
         path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(
             {
@@ -270,11 +276,19 @@ class GradientBoostingForecaster(BaseForecaster):
         return path
 
     @classmethod
-    def load(cls, file_path: Union[str, Path], verify_signature: bool = True) -> "GradientBoostingForecaster":
-        """Load persisted model artifact and quantile regressors from disk after signature validation."""
+    def load(
+        cls,
+        file_path: Union[str, Path],
+        verify_signature: bool = True,
+        base_dir: Optional[Union[str, Path]] = None,
+    ) -> "GradientBoostingForecaster":
+        """Load persisted model artifact and quantile regressors from disk after path & signature validation."""
         from src.security.audit import verify_model_artifact
-        from src.security.validators import SecurityValidationError
-        path = Path(file_path)
+        from src.security.validators import SecurityValidationError, validate_model_filepath
+
+        path = validate_model_filepath(file_path, base_dir=base_dir)
+        if not path.is_file():
+            raise FileNotFoundError(f"Model file not found: {path}")
         if verify_signature:
             if not verify_model_artifact(path):
                 raise SecurityValidationError(f"Cryptographic signature check failed or missing .sig for {path}")

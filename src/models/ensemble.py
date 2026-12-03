@@ -15,7 +15,7 @@ from src.models.base_model import BaseForecaster
 from src.models.gb_model import GradientBoostingForecaster
 from src.models.linear_model import LinearRegressionForecaster
 from src.security.audit import sign_model_artifact, verify_model_artifact
-from src.security.validators import SecurityValidationError, assert_safe_model_path
+from src.security.validators import SecurityValidationError, assert_safe_model_path, validate_model_filepath
 
 
 class ConvexEnsembleForecaster(BaseForecaster):
@@ -211,10 +211,14 @@ class ConvexEnsembleForecaster(BaseForecaster):
             blended[k] = round(float(val), 6)
         return blended
 
-    def save(self, filepath: Union[str, Path]) -> Path:
+    def save(
+        self,
+        filepath: Union[str, Path],
+        base_dir: Optional[Union[str, Path]] = None,
+    ) -> Path:
         """Serialize ensemble model with path traversal check and HMAC-SHA256 signature."""
-        base_dir = Path(filepath).resolve().parent
-        path = assert_safe_model_path(Path(filepath), base_dir)
+        path = validate_model_filepath(filepath, base_dir=base_dir)
+        path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "model_version": self.model_version,
             "weights": self.weights,
@@ -230,9 +234,14 @@ class ConvexEnsembleForecaster(BaseForecaster):
         return path
 
     @classmethod
-    def load(cls, filepath: Union[str, Path], verify_signature: bool = True) -> "ConvexEnsembleForecaster":
-        """Load serialized ensemble model, validating HMAC-SHA256 signature before deserialization."""
-        path = Path(filepath).resolve()
+    def load(
+        cls,
+        filepath: Union[str, Path],
+        verify_signature: bool = True,
+        base_dir: Optional[Union[str, Path]] = None,
+    ) -> "ConvexEnsembleForecaster":
+        """Load serialized ensemble model, validating path traversal and HMAC-SHA256 signature."""
+        path = validate_model_filepath(filepath, base_dir=base_dir)
         if not path.is_file():
             raise FileNotFoundError(f"Model file not found: {path}")
 

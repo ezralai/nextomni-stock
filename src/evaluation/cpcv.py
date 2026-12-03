@@ -24,7 +24,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
+from sklearn.preprocessing import StandardScaler
 
+from src.config import PRICE_COLUMN
 from src.features.builder import build_feature_matrix
 from src.security.validators import assert_finite_number, validate_ticker
 
@@ -276,7 +278,8 @@ def evaluate_cpcv_profile(
 
     x_all = valid_df[feat_cols].values
     y_all = valid_df["target_price"].values
-    origin_prices = valid_df["close"].values
+    origin_col = PRICE_COLUMN if PRICE_COLUMN in valid_df.columns else "close"
+    origin_prices = valid_df[origin_col].values
 
     fold_model_maes: List[float] = []
     fold_baseline_maes: List[float] = []
@@ -288,6 +291,8 @@ def evaluate_cpcv_profile(
     test_predictions = np.zeros(n_samples)
     test_prediction_counts = np.zeros(n_samples)
 
+    ann_factor = math.sqrt(252.0 / max(1, int(horizon_sessions)))
+
     for fold in folds:
         train_idx = fold["train_indices"]
         test_idx = fold["test_indices"]
@@ -298,14 +303,22 @@ def evaluate_cpcv_profile(
 
         x_train, y_train = x_all[train_idx], y_all[train_idx]
         x_test, y_test = x_all[test_idx], y_all[test_idx]
+        train_origins = origin_prices[train_idx]
         test_origins = origin_prices[test_idx]
 
-        # Fit model on purged training fold
-        model = Ridge(alpha=alpha)
-        model.fit(x_train, y_train)
+        # Fit StandardScaler strictly on purged training fold (ZERO LEAKAGE)
+        scaler = StandardScaler()
+        x_train_scaled = scaler.fit_transform(x_train)
+        x_test_scaled = scaler.transform(x_test)
 
-        # Predict out-of-sample
-        y_pred = model.predict(x_test)
+        # Stationary percentage return target: r_{t+h} = (P_{t+h} - P_t) / P_t
+        y_train_ret = (y_train - train_origins) / np.maximum(train_origins, 1e-6)
+        model = Ridge(alpha=alpha)
+        model.fit(x_train_scaled, y_train_ret)
+
+        # Predict out-of-sample returns and reconstruct target price levels
+        y_pred_ret = model.predict(x_test_scaled)
+        y_pred = test_origins * (1.0 + y_pred_ret)
         y_baseline = test_origins  # Persistence benchmark: P_{t+h} = P_t
 
         test_predictions[test_idx] += y_pred
@@ -323,11 +336,12 @@ def evaluate_cpcv_profile(
         dir_acc = float(np.mean(actual_dir == pred_dir) * 100.0)
         fold_dir_accs.append(dir_acc)
 
-        # Fold Sharpe ratio proxy based on forecast return vs benchmark
-        pct_return_error = (y_test - y_pred) / test_origins
-        ret_mean = float(np.mean(pct_return_error))
-        ret_std = max(1e-6, float(np.std(pct_return_error)))
-        fold_sharpe = -(ret_mean / ret_std) * math.sqrt(252.0)
+        # Directional strategy OOS Sharpe ratio annualized for horizon h
+        actual_ret = (y_test - test_origins) / np.maximum(test_origins, 1e-6)
+        strat_ret = pred_dir * actual_ret
+        ret_mean = float(np.mean(strat_ret))
+        ret_std = max(1e-6, float(np.std(strat_ret)))
+        fold_sharpe = (ret_mean / ret_std) * ann_factor
         fold_sharpes.append(fold_sharpe)
 
     # Reconstruct combinatorial path metrics and compute PBO

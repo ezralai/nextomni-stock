@@ -155,10 +155,16 @@ class LinearRegressionForecaster(BaseForecaster):
             contributions[name] = round(float(coef * val), 6)
         return contributions
 
-    def save(self, file_path: Union[str, Path]) -> Path:
-        """Persist trained model, scaler, and metadata to disk with HMAC signature."""
+    def save(
+        self,
+        file_path: Union[str, Path],
+        base_dir: Optional[Union[str, Path]] = None,
+    ) -> Path:
+        """Persist trained model, scaler, and metadata to disk with path-traversal guard and HMAC signature."""
         from src.security.audit import sign_model_artifact
-        path = Path(file_path)
+        from src.security.validators import validate_model_filepath
+
+        path = validate_model_filepath(file_path, base_dir=base_dir)
         path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(
             {
@@ -176,11 +182,19 @@ class LinearRegressionForecaster(BaseForecaster):
         return path
 
     @classmethod
-    def load(cls, file_path: Union[str, Path], verify_signature: bool = True) -> "LinearRegressionForecaster":
-        """Load persisted model artifact from disk after signature validation."""
+    def load(
+        cls,
+        file_path: Union[str, Path],
+        verify_signature: bool = True,
+        base_dir: Optional[Union[str, Path]] = None,
+    ) -> "LinearRegressionForecaster":
+        """Load persisted model artifact from disk after path-traversal and signature validation."""
         from src.security.audit import verify_model_artifact
-        from src.security.validators import SecurityValidationError
-        path = Path(file_path)
+        from src.security.validators import SecurityValidationError, validate_model_filepath
+
+        path = validate_model_filepath(file_path, base_dir=base_dir)
+        if not path.is_file():
+            raise FileNotFoundError(f"Model file not found: {path}")
         if verify_signature:
             if not verify_model_artifact(path):
                 raise SecurityValidationError(f"Cryptographic signature check failed or missing .sig for {path}")

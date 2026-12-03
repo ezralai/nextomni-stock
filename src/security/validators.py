@@ -7,7 +7,7 @@ guards across data ingestion, model persistence, and CLI commands.
 from datetime import datetime
 from pathlib import Path
 import re
-from typing import Optional, Set, Tuple
+from typing import Optional, Set, Tuple, Union
 import numpy as np
 import pandas as pd
 
@@ -147,6 +147,21 @@ def assert_safe_model_path(target_path: Path, base_dir: Path) -> Path:
         )
 
     return resolved_target
+
+
+def validate_model_filepath(
+    filepath: Union[str, Path],
+    base_dir: Optional[Union[str, Path]] = None,
+) -> Path:
+    """Validate a model artifact filepath against explicit path-traversal segments and optional base_dir."""
+    raw_path = Path(filepath)
+    if ".." in raw_path.parts:
+        raise SecurityValidationError(
+            f"Path traversal security violation: '..' component detected in model path '{filepath}'."
+        )
+    if base_dir is not None:
+        return assert_safe_model_path(raw_path, Path(base_dir))
+    return raw_path.resolve()
 
 
 def validate_model_family(model: str) -> str:
