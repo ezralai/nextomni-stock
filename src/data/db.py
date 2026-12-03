@@ -10,14 +10,31 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 import pandas as pd
 
-from src.config import DATABASE_PATH
+from src.config import (
+    DATABASE_PATH,
+    STATUS_AWAITING_ACTUAL,
+    STATUS_EVALUATED,
+    STATUS_FAILED,
+    STATUS_PENDING,
+)
 from src.security.audit import (
     compute_evaluation_audit_hash,
     compute_prediction_audit_hash,
     verify_evaluation_hash,
     verify_prediction_hash,
 )
-from src.security.validators import assert_finite_number, validate_model_filepath
+from src.security.validators import (
+    SecurityValidationError,
+    assert_finite_number,
+    validate_model_filepath,
+)
+
+VALID_PREDICTION_STATUSES = {
+    STATUS_PENDING,
+    STATUS_AWAITING_ACTUAL,
+    STATUS_EVALUATED,
+    STATUS_FAILED,
+}
 
 
 def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
@@ -617,21 +634,27 @@ def update_prediction_status(
     new_status: str,
     db_path: Optional[Path] = None,
 ) -> None:
-    """Update prediction lifecycle status."""
-    conn = get_connection(db_path)
-    with conn:
-        conn.execute(
-            "UPDATE predictions SET status = ? WHERE prediction_id = ?;",
-            (new_status, prediction_id),
+    """Update prediction lifecycle status while preserving immutability of EVALUATED records."""
+    if new_status not in VALID_PREDICTION_STATUSES:
+        raise SecurityValidationError(
+            f"Invalid prediction status '{new_status}'. Must be one of {sorted(VALID_PREDICTION_STATUSES)}."
         )
-    conn.close()
+    conn = get_connection(db_path)
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE predictions SET status = ? WHERE prediction_id = ? AND status != ?;",
+                (new_status, prediction_id, STATUS_EVALUATED),
+            )
+    finally:
+        conn.close()
 
 
 def save_prediction_evaluation(
     eval_record: Dict[str, Any],
     db_path: Optional[Path] = None,
 ) -> int:
-    """Store reconciled evaluation and update prediction status to EVALUATED."""
+    """Append-only, idempotent evaluation insert; once evaluated, records remain immutable."""
     actual_price = assert_finite_number(eval_record["actual_price"], "actual_price")
     absolute_error = assert_finite_number(eval_record["absolute_error"], "absolute_error")
     percentage_error = assert_finite_number(eval_record["percentage_error"], "percentage_error")
@@ -639,43 +662,39 @@ def save_prediction_evaluation(
     audit_hash = eval_record.get("audit_hash") or compute_evaluation_audit_hash(eval_record)
 
     conn = get_connection(db_path)
-    with conn:
-        conn.execute(
-            """
-            INSERT INTO prediction_evaluations (
-                prediction_id, actual_price, actual_source,
-                actual_observed_at, absolute_error, percentage_error,
-                actual_direction, predicted_direction, direction_correct,
-                audit_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(prediction_id) DO UPDATE SET
-                actual_price=excluded.actual_price,
-                absolute_error=excluded.absolute_error,
-                percentage_error=excluded.percentage_error,
-                direction_correct=excluded.direction_correct,
-                audit_hash=excluded.audit_hash,
-                evaluated_at=CURRENT_TIMESTAMP;
-            """,
-            (
-                str(eval_record["prediction_id"]),
-                actual_price,
-                str(eval_record["actual_source"]),
-                str(eval_record["actual_observed_at"]),
-                absolute_error,
-                percentage_error,
-                int(eval_record["actual_direction"]),
-                int(eval_record["predicted_direction"]),
-                bool(eval_record["direction_correct"]),
-                str(audit_hash),
-            ),
-        )
-        # Update status in predictions table
-        conn.execute(
-            "UPDATE predictions SET status = 'EVALUATED' WHERE prediction_id = ?;",
-            (str(eval_record["prediction_id"]),),
-        )
-    conn.close()
-    return 1
+    try:
+        with conn:
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO prediction_evaluations (
+                    prediction_id, actual_price, actual_source,
+                    actual_observed_at, absolute_error, percentage_error,
+                    actual_direction, predicted_direction, direction_correct,
+                    audit_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    str(eval_record["prediction_id"]),
+                    actual_price,
+                    str(eval_record["actual_source"]),
+                    str(eval_record["actual_observed_at"]),
+                    absolute_error,
+                    percentage_error,
+                    int(eval_record["actual_direction"]),
+                    int(eval_record["predicted_direction"]),
+                    bool(eval_record["direction_correct"]),
+                    str(audit_hash),
+                ),
+            )
+            inserted = int(cur.rowcount)
+            # Ensure prediction status is marked EVALUATED
+            conn.execute(
+                "UPDATE predictions SET status = ? WHERE prediction_id = ?;",
+                (STATUS_EVALUATED, str(eval_record["prediction_id"])),
+            )
+    finally:
+        conn.close()
+    return inserted
 
 
 def verify_database_integrity(db_path: Optional[Path] = None) -> Dict[str, Any]:

@@ -188,11 +188,11 @@ def evaluate_probabilistic_forecasts(
     if model_family is not None and "model_family" in df.columns:
         df = df[df["model_family"] == model_family]
 
-    # Filter to evaluated records with valid actual target price
-    target_col = "actual_target_price"
-    pred_col = "predicted_target_price"
-    lower_col = "prediction_interval_lower"
-    upper_col = "prediction_interval_upper"
+    # Resolve canonical SQLite get_predictions() columns or legacy aliases
+    target_col = "actual_target_price" if "actual_target_price" in df.columns else "actual_price"
+    pred_col = "predicted_target_price" if "predicted_target_price" in df.columns else "predicted_price"
+    lower_col = "prediction_interval_lower" if "prediction_interval_lower" in df.columns else "lower_bound"
+    upper_col = "prediction_interval_upper" if "prediction_interval_upper" in df.columns else "upper_bound"
 
     required = [target_col, pred_col, lower_col, upper_col]
     for col in required:
