@@ -15,10 +15,12 @@ from src.analytics.risk import calculate_var_cornish_fisher
 from src.config import PRICE_COLUMN
 from src.data.db import get_all_stocks, get_observations
 from src.features.builder import build_feature_matrix
+from src.models.adaptive_ensemble import RegimeAdaptiveForecaster
 from src.models.base_model import BaseForecaster
 from src.models.ensemble import ConvexEnsembleForecaster
 from src.models.gb_model import GradientBoostingForecaster
 from src.models.linear_model import LinearRegressionForecaster
+from src.models.stacking import StackingForecaster
 from src.security.validators import validate_exchange, validate_model_family
 
 
@@ -94,13 +96,18 @@ def screen_asset_universe(
         if len(train_data) < 25:
             continue
 
-        # Instantiate model family
+        # Instantiate model family with horizon-matched purge_gap
+        purge_gap = max(0, int(horizon_sessions) - 1)
         if valid_family == "linear":
             model: BaseForecaster = LinearRegressionForecaster(alpha=1.0)
         elif valid_family == "gradient_boosting":
             model = GradientBoostingForecaster(max_depth=2, max_iter=30, random_state=42)
+        elif valid_family == "adaptive_ensemble":
+            model = RegimeAdaptiveForecaster()
+        elif valid_family == "stacking":
+            model = StackingForecaster(purge_gap=purge_gap)
         else:
-            model = ConvexEnsembleForecaster()
+            model = ConvexEnsembleForecaster(purge_gap=purge_gap)
 
         # Fit model
         X_tr = train_data[feat_cols]

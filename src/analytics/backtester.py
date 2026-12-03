@@ -12,10 +12,13 @@ import pandas as pd
 
 from src.config import PRICE_COLUMN
 from src.features.builder import build_feature_matrix
+from src.models.adaptive_ensemble import RegimeAdaptiveForecaster
 from src.models.base_model import BaseForecaster
 from src.models.ensemble import ConvexEnsembleForecaster
 from src.models.gb_model import GradientBoostingForecaster
 from src.models.linear_model import LinearRegressionForecaster
+from src.models.stacking import StackingForecaster
+from src.security.validators import validate_model_family
 
 
 @dataclass
@@ -161,8 +164,10 @@ def run_forecast_backtest(
     valid_sizing = {"fixed", "vol_target", "half_kelly"}
     if sizing_mode not in valid_sizing:
         raise ValueError(f"Invalid sizing_mode '{sizing_mode}'. Must be one of {sorted(list(valid_sizing))}")
+    valid_family = validate_model_family(model_family) if forecaster is None else model_family
     data = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
     n_total = len(data)
+    purge_gap = max(0, int(horizon_sessions) - 1)
 
     if n_total < min_train_sessions + horizon_sessions + 5:
         raise ValueError(
@@ -179,6 +184,13 @@ def run_forecast_backtest(
     )
     valid_df = feat_df.dropna(subset=feat_cols).copy().reset_index(drop=True)
     n_valid = len(valid_df)
+    first_eval_idx = min_train_sessions + purge_gap
+
+    if n_valid - horizon_sessions <= first_eval_idx:
+        raise ValueError(
+            f"Insufficient sessions ({n_valid} feature-ready rows) for purged walk-forward backtest "
+            f"with min_train={min_train_sessions}, purge_gap={purge_gap}, and horizon={horizon_sessions}."
+        )
 
     dates: List[str] = []
     prices: List[float] = []
@@ -190,21 +202,26 @@ def run_forecast_backtest(
 
     current_position = 0.0
 
-    for t in range(min_train_sessions, n_valid - horizon_sessions):
-        # 1. Training fold strictly up to t (ZERO LOOKAHEAD LEAKAGE)
-        train_fold = valid_df.iloc[:t].dropna(subset=["target_price"])
+    for t in range(first_eval_idx, n_valid - horizon_sessions):
+        # 1. Purged training fold: row i has target at i + h <= t  <=>  i < t - purge_gap
+        train_end = t - purge_gap
+        train_fold = valid_df.iloc[:train_end].dropna(subset=["target_price"])
         X_tr = train_fold[feat_cols]
         y_tr = train_fold["target_price"]
         p_tr = train_fold[PRICE_COLUMN]
 
         # Initialize or clone model
         if forecaster is None:
-            if model_family == "linear":
-                model = LinearRegressionForecaster(alpha=1.0)
-            elif model_family == "gradient_boosting":
+            if valid_family == "linear":
+                model: BaseForecaster = LinearRegressionForecaster(alpha=1.0)
+            elif valid_family == "gradient_boosting":
                 model = GradientBoostingForecaster(max_depth=2, max_iter=30, random_state=42)
+            elif valid_family == "adaptive_ensemble":
+                model = RegimeAdaptiveForecaster()
+            elif valid_family == "stacking":
+                model = StackingForecaster(purge_gap=purge_gap)
             else:
-                model = ConvexEnsembleForecaster()
+                model = ConvexEnsembleForecaster(purge_gap=purge_gap)
         else:
             # Re-instantiate identical model family
             model = forecaster.__class__()
@@ -254,17 +271,17 @@ def run_forecast_backtest(
         else:
             target_position = 0.0
 
-        # Transaction cost on turnover
+        # Transaction cost on rebalancing into target_position at origin t
         turnover = abs(target_position - current_position)
         cost = turnover * fee_rate
 
-        # Net strategy return over the horizon period
-        net_strat_ret = (current_position * realized_asset_ret) - cost
+        # Net strategy return over [t, t + horizon_sessions] holding target_position
+        net_strat_ret = (target_position * realized_asset_ret) - cost
 
         dates.append(session_date)
         prices.append(p_next)
         pred_returns.append(pred_ret)
-        signals.append(current_position)
+        signals.append(target_position)
         asset_returns.append(realized_asset_ret)
         strat_returns.append(net_strat_ret)
         fee_costs.append(cost)
