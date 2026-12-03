@@ -90,8 +90,8 @@ def build_feature_matrix(
     # 2. Moving average ratios (measures momentum and mean-reversion stretch)
     sma_5 = data[price_col].rolling(window=5, min_periods=5).mean()
     sma_20 = data[price_col].rolling(window=20, min_periods=20).mean()
-    data["price_to_sma_5"] = data[price_col] / sma_5
-    data["price_to_sma_20"] = data[price_col] / sma_20
+    data["price_to_sma_5"] = data[price_col] / np.maximum(sma_5, 1e-8)
+    data["price_to_sma_20"] = data[price_col] / np.maximum(sma_20, 1e-8)
 
     # 3. Rolling volatility (measures current market regime volatility)
     data["rolling_vol_21"] = daily_returns.rolling(window=21, min_periods=21).std()
@@ -134,21 +134,22 @@ def build_feature_matrix(
     # 9. Normalized MACD Histogram Difference (12/26/9 EMA)
     ema_12 = data[price_col].ewm(span=12, adjust=False).mean()
     ema_26 = data[price_col].ewm(span=26, adjust=False).mean()
-    macd_line = (ema_12 - ema_26) / data[price_col]
+    macd_line = (ema_12 - ema_26) / np.maximum(data[price_col], 1e-8)
     macd_signal = macd_line.ewm(span=9, adjust=False).mean()
     data["macd_norm"] = macd_line - macd_signal
 
-    # 10. Market Microstructure Liquidity Signals (21-session rolling)
-    from src.features.microstructure import (
-        compute_amihud_illiquidity,
-        compute_corwin_schultz_spread,
-    )
-    data["amihud_illiq_21"] = compute_amihud_illiquidity(
-        daily_returns, data[price_col], data["volume"], window=21
-    )
-    data["cs_spread_21"] = compute_corwin_schultz_spread(
-        data.get("high", data[price_col]), data.get("low", data[price_col]), window=21
-    )
+    # 10. Market Microstructure Liquidity Signals (21-session rolling, computed lazily when requested)
+    if include_microstructure:
+        from src.features.microstructure import (
+            compute_amihud_illiquidity,
+            compute_corwin_schultz_spread,
+        )
+        data["amihud_illiq_21"] = compute_amihud_illiquidity(
+            daily_returns, data[price_col], data["volume"], window=21
+        )
+        data["cs_spread_21"] = compute_corwin_schultz_spread(
+            data.get("high", data[price_col]), data.get("low", data[price_col]), window=21
+        )
 
     # 11. Target alignment
     if include_target:
@@ -158,7 +159,8 @@ def build_feature_matrix(
 
     active_columns = ALL_FEATURE_COLUMNS if include_microstructure else FEATURE_COLUMNS
 
-    # Drop the initial warm-up rows where rolling windows are NaN (first 21 sessions)
+    # Sanitize any non-finite (+/-inf) entries before dropping incomplete warm-up/corrupt rows
+    data[active_columns] = data[active_columns].replace([np.inf, -np.inf], np.nan)
     feature_ready = data.dropna(subset=active_columns).copy().reset_index(drop=True)
 
     return feature_ready, active_columns

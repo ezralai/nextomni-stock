@@ -19,7 +19,7 @@ from src.models.base_model import BaseForecaster
 from src.models.gb_model import GradientBoostingForecaster
 from src.models.linear_model import LinearRegressionForecaster
 from src.security.audit import sign_model_artifact, verify_model_artifact
-from src.security.validators import SecurityValidationError, assert_safe_model_path
+from src.security.validators import SecurityValidationError, validate_model_filepath
 
 
 DEFAULT_REGIME_WEIGHTS: Dict[str, Tuple[float, float]] = {
@@ -213,10 +213,14 @@ class RegimeAdaptiveForecaster(BaseForecaster):
 
         return blended_attr
 
-    def save(self, filepath: Union[str, Path], sign: bool = True) -> Path:
-        """Persist regime adaptive model with optional cryptographic HMAC signature."""
-        target_path = Path(filepath).resolve()
-        assert_safe_model_path(target_path, target_path.parent)
+    def save(
+        self,
+        filepath: Union[str, Path],
+        sign: bool = True,
+        base_dir: Optional[Union[str, Path]] = None,
+    ) -> Path:
+        """Persist regime adaptive model with path-traversal guard and optional cryptographic HMAC signature."""
+        target_path = validate_model_filepath(filepath, base_dir=base_dir)
 
         payload = {
             "linear_model": self.linear_model,
@@ -237,12 +241,16 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         return target_path
 
     @classmethod
-    def load(cls, filepath: Union[str, Path], verify_signature: bool = True) -> "RegimeAdaptiveForecaster":
-        """Load regime adaptive model ensuring cryptographic signature integrity."""
-        target_path = Path(filepath).resolve()
-        assert_safe_model_path(target_path, target_path.parent)
+    def load(
+        cls,
+        filepath: Union[str, Path],
+        verify_signature: bool = True,
+        base_dir: Optional[Union[str, Path]] = None,
+    ) -> "RegimeAdaptiveForecaster":
+        """Load regime adaptive model ensuring path-traversal and cryptographic signature integrity."""
+        target_path = validate_model_filepath(filepath, base_dir=base_dir)
 
-        if not target_path.exists():
+        if not target_path.is_file():
             raise FileNotFoundError(f"Model file not found: {target_path}")
 
         if verify_signature:
