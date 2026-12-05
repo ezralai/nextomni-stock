@@ -154,7 +154,7 @@ stock/
 
 ---
 
-## Setup & Installation
+## Setup & Installations
 
 > [!TIP]
 > **Setting up on a new computer?** See the complete, step-by-step reproduction guide: **[SETUP_NEW_MACHINE.md](SETUP_NEW_MACHINE.md)** to recreate all virtual environments, CodeGraph indices, local SQLite databases, and models from scratch in under 2 minutes.
