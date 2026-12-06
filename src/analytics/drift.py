@@ -59,6 +59,25 @@ def calculate_information_coefficient_drift(
     """
     ticker = str(predictions_df["ticker"].iloc[0]) if "ticker" in predictions_df.columns and not predictions_df.empty else None
     horizon = str(predictions_df["horizon_type"].iloc[0]) if "horizon_type" in predictions_df.columns and not predictions_df.empty else None
+    empty_history = pd.DataFrame(columns=["target_date", "predicted_return_pct", "realized_return_pct", "rolling_ic", "rolling_rank_ic"])
+
+    required_cols = {"predicted_price", "origin_price", "actual_price"}
+    if predictions_df.empty or not required_cols.issubset(predictions_df.columns):
+        return ICDriftReceipt(
+            ticker=ticker,
+            horizon_type=horizon,
+            sample_size=0,
+            mean_ic=0.0,
+            mean_rank_ic=0.0,
+            ic_std=0.0,
+            information_ratio=0.0,
+            t_statistic=0.0,
+            trailing_rank_ic=0.0,
+            is_decaying=False,
+            decay_status="INSUFFICIENT_DATA",
+            decay_warning="Insufficient evaluated predictions (0/5 required) for Information Coefficient calculation.",
+            history_df=empty_history,
+        )
 
     # Filter valid evaluated rows
     date_col = "target_session_date" if "target_session_date" in predictions_df.columns else (
@@ -80,7 +99,6 @@ def calculate_information_coefficient_drift(
         clean_df = clean_df.reset_index(drop=True)
 
     n = len(clean_df)
-    empty_history = pd.DataFrame(columns=["target_date", "predicted_return_pct", "realized_return_pct", "rolling_ic", "rolling_rank_ic"])
 
     if n < 5:
         return ICDriftReceipt(
@@ -129,8 +147,9 @@ def calculate_information_coefficient_drift(
 
     for i in range(n):
         if i + 1 < min_obs:
-            rolling_ic_series.append(global_ic)
-            rolling_rank_ic_series.append(global_rank_ic)
+            # Strictly causal warm-up: never backfill using future global_ic
+            rolling_ic_series.append(0.0)
+            rolling_rank_ic_series.append(0.0)
         else:
             sub_p = pred_ret.iloc[max(0, i + 1 - effective_w) : i + 1]
             sub_r = real_ret.iloc[max(0, i + 1 - effective_w) : i + 1]
@@ -145,7 +164,8 @@ def calculate_information_coefficient_drift(
             rolling_rank_ic_series.append(rank_ic_val if math.isfinite(rank_ic_val) else 0.0)
 
     rolling_rank_arr = np.array(rolling_rank_ic_series)
-    ic_std = float(np.std(rolling_rank_arr, ddof=1)) if len(rolling_rank_arr) > 1 else 0.0
+    causal_valid_arr = rolling_rank_arr[min_obs - 1 :]
+    ic_std = float(np.std(causal_valid_arr, ddof=1)) if len(causal_valid_arr) > 1 else 0.0
     safe_std = max(ic_std, 1e-4)
 
     information_ratio = float((global_rank_ic / safe_std) * math.sqrt(252))

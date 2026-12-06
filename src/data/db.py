@@ -53,153 +53,155 @@ def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
 def init_db(db_path: Optional[Path] = None) -> None:
     """Initialize the NextOmni Stock relational schema if it does not exist."""
     conn = get_connection(db_path)
-    with conn:
-        # 1. Stocks metadata table
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS stocks (
-                ticker TEXT PRIMARY KEY,
-                exchange TEXT NOT NULL,
-                company_name TEXT,
-                currency TEXT NOT NULL,
-                timezone TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-            """
-        )
+    try:
+        with conn:
+            # 1. Stocks metadata table
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS stocks (
+                    ticker TEXT PRIMARY KEY,
+                    exchange TEXT NOT NULL,
+                    company_name TEXT,
+                    currency TEXT NOT NULL,
+                    timezone TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                """
+            )
 
-        # 2. Market observations table (Chronological historical & recent prices)
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS market_observations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticker TEXT NOT NULL,
-                exchange TEXT NOT NULL,
-                session_date TEXT NOT NULL,
-                open REAL NOT NULL,
-                high REAL NOT NULL,
-                low REAL NOT NULL,
-                close REAL NOT NULL,
-                adj_close REAL NOT NULL,
-                volume INTEGER NOT NULL,
-                data_status TEXT NOT NULL,
-                provider TEXT NOT NULL,
-                retrieved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (ticker) REFERENCES stocks (ticker) ON DELETE CASCADE,
-                UNIQUE (ticker, session_date)
-            );
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_obs_ticker_date ON market_observations(ticker, session_date);"
-        )
+            # 2. Market observations table (Chronological historical & recent prices)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS market_observations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ticker TEXT NOT NULL,
+                    exchange TEXT NOT NULL,
+                    session_date TEXT NOT NULL,
+                    open REAL NOT NULL,
+                    high REAL NOT NULL,
+                    low REAL NOT NULL,
+                    close REAL NOT NULL,
+                    adj_close REAL NOT NULL,
+                    volume INTEGER NOT NULL,
+                    data_status TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    retrieved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (ticker) REFERENCES stocks (ticker) ON DELETE CASCADE,
+                    UNIQUE (ticker, session_date)
+                );
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_obs_ticker_date ON market_observations(ticker, session_date);"
+            )
 
-        # 3. Raw provider payloads table (Preserves unadjusted raw responses separately)
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS raw_provider_payloads (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticker TEXT NOT NULL,
-                provider TEXT NOT NULL,
-                period_start TEXT,
-                period_end TEXT,
-                payload_json TEXT NOT NULL,
-                retrieved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-            """
-        )
+            # 3. Raw provider payloads table (Preserves unadjusted raw responses separately)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS raw_provider_payloads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ticker TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    period_start TEXT,
+                    period_end TEXT,
+                    payload_json TEXT NOT NULL,
+                    retrieved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                """
+            )
 
-        # 4. Corporate actions table (Dividends and Stock Splits)
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS corporate_actions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ticker TEXT NOT NULL,
-                action_type TEXT NOT NULL,
-                action_date TEXT NOT NULL,
-                value REAL NOT NULL,
-                recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (ticker) REFERENCES stocks (ticker) ON DELETE CASCADE,
-                UNIQUE (ticker, action_type, action_date)
-            );
-            """
-        )
+            # 4. Corporate actions table (Dividends and Stock Splits)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS corporate_actions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ticker TEXT NOT NULL,
+                    action_type TEXT NOT NULL,
+                    action_date TEXT NOT NULL,
+                    value REAL NOT NULL,
+                    recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (ticker) REFERENCES stocks (ticker) ON DELETE CASCADE,
+                    UNIQUE (ticker, action_type, action_date)
+                );
+                """
+            )
 
-        # 5. Immutable predictions table
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS predictions (
-                prediction_id TEXT PRIMARY KEY,
-                ticker TEXT NOT NULL,
-                exchange TEXT NOT NULL,
-                currency TEXT NOT NULL,
-                forecast_origin_timestamp TIMESTAMP NOT NULL,
-                forecast_origin_session TEXT NOT NULL,
-                origin_price REAL NOT NULL,
-                horizon_type TEXT NOT NULL,
-                horizon_sessions INTEGER NOT NULL,
-                target_session_date TEXT NOT NULL,
-                predicted_price REAL NOT NULL,
-                lower_bound REAL,
-                upper_bound REAL,
-                confidence_level REAL,
-                model_name TEXT NOT NULL,
-                model_version TEXT NOT NULL,
-                adjustment_convention TEXT NOT NULL,
-                reproducibility_ref TEXT,
-                audit_hash TEXT,
-                status TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (ticker) REFERENCES stocks (ticker) ON DELETE CASCADE
-            );
-            """
-        )
-        for col in ["lower_bound", "upper_bound", "confidence_level"]:
+            # 5. Immutable predictions table
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS predictions (
+                    prediction_id TEXT PRIMARY KEY,
+                    ticker TEXT NOT NULL,
+                    exchange TEXT NOT NULL,
+                    currency TEXT NOT NULL,
+                    forecast_origin_timestamp TIMESTAMP NOT NULL,
+                    forecast_origin_session TEXT NOT NULL,
+                    origin_price REAL NOT NULL,
+                    horizon_type TEXT NOT NULL,
+                    horizon_sessions INTEGER NOT NULL,
+                    target_session_date TEXT NOT NULL,
+                    predicted_price REAL NOT NULL,
+                    lower_bound REAL,
+                    upper_bound REAL,
+                    confidence_level REAL,
+                    model_name TEXT NOT NULL,
+                    model_version TEXT NOT NULL,
+                    adjustment_convention TEXT NOT NULL,
+                    reproducibility_ref TEXT,
+                    audit_hash TEXT,
+                    status TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (ticker) REFERENCES stocks (ticker) ON DELETE CASCADE
+                );
+                """
+            )
+            for col in ["lower_bound", "upper_bound", "confidence_level"]:
+                try:
+                    conn.execute(f"ALTER TABLE predictions ADD COLUMN {col} REAL;")
+                except sqlite3.OperationalError:
+                    pass
+
             try:
-                conn.execute(f"ALTER TABLE predictions ADD COLUMN {col} REAL;")
+                conn.execute("ALTER TABLE predictions ADD COLUMN audit_hash TEXT;")
             except sqlite3.OperationalError:
                 pass
 
-        try:
-            conn.execute("ALTER TABLE predictions ADD COLUMN audit_hash TEXT;")
-        except sqlite3.OperationalError:
-            pass
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_pred_status_target ON predictions(status, target_session_date);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_pred_ticker_horizon ON predictions(ticker, horizon_type);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_pred_status_created ON predictions(status, created_at);"
+            )
 
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_pred_status_target ON predictions(status, target_session_date);"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_pred_ticker_horizon ON predictions(ticker, horizon_type);"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_pred_status_created ON predictions(status, created_at);"
-        )
-
-        # 6. Prediction evaluations table (Stores reconciliation with actual market prices)
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS prediction_evaluations (
-                evaluation_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                prediction_id TEXT NOT NULL UNIQUE,
-                actual_price REAL NOT NULL,
-                actual_source TEXT NOT NULL,
-                actual_observed_at TIMESTAMP NOT NULL,
-                absolute_error REAL NOT NULL,
-                percentage_error REAL NOT NULL,
-                actual_direction INTEGER NOT NULL,
-                predicted_direction INTEGER NOT NULL,
-                direction_correct BOOLEAN NOT NULL,
-                audit_hash TEXT,
-                evaluated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (prediction_id) REFERENCES predictions (prediction_id) ON DELETE CASCADE
-            );
-            """
-        )
-        try:
-            conn.execute("ALTER TABLE prediction_evaluations ADD COLUMN audit_hash TEXT;")
-        except sqlite3.OperationalError:
-            pass
-    conn.close()
+            # 6. Prediction evaluations table (Stores reconciliation with actual market prices)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS prediction_evaluations (
+                    evaluation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    prediction_id TEXT NOT NULL UNIQUE,
+                    actual_price REAL NOT NULL,
+                    actual_source TEXT NOT NULL,
+                    actual_observed_at TIMESTAMP NOT NULL,
+                    absolute_error REAL NOT NULL,
+                    percentage_error REAL NOT NULL,
+                    actual_direction INTEGER NOT NULL,
+                    predicted_direction INTEGER NOT NULL,
+                    direction_correct BOOLEAN NOT NULL,
+                    audit_hash TEXT,
+                    evaluated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (prediction_id) REFERENCES predictions (prediction_id) ON DELETE CASCADE
+                );
+                """
+            )
+            try:
+                conn.execute("ALTER TABLE prediction_evaluations ADD COLUMN audit_hash TEXT;")
+            except sqlite3.OperationalError:
+                pass
+    finally:
+        conn.close()
 
 
 
@@ -213,20 +215,22 @@ def upsert_stock(
 ) -> None:
     """Insert or update stock metadata."""
     conn = get_connection(db_path)
-    with conn:
-        conn.execute(
-            """
-            INSERT INTO stocks (ticker, exchange, company_name, currency, timezone)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(ticker) DO UPDATE SET
-                exchange=excluded.exchange,
-                company_name=excluded.company_name,
-                currency=excluded.currency,
-                timezone=excluded.timezone;
-            """,
-            (ticker, exchange, company_name, currency, timezone),
-        )
-    conn.close()
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO stocks (ticker, exchange, company_name, currency, timezone)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(ticker) DO UPDATE SET
+                    exchange=excluded.exchange,
+                    company_name=excluded.company_name,
+                    currency=excluded.currency,
+                    timezone=excluded.timezone;
+                """,
+                (ticker, exchange, company_name, currency, timezone),
+            )
+    finally:
+        conn.close()
 
 
 def get_all_stocks(
@@ -238,20 +242,22 @@ def get_all_stocks(
     Uses 100% parameter-bound queries (?).
     """
     conn = get_connection(db_path)
-    if exchange:
-        query = (
-            "SELECT ticker, exchange, company_name, currency, timezone "
-            "FROM stocks WHERE exchange = ? ORDER BY ticker ASC;"
-        )
-        df = pd.read_sql_query(query, conn, params=[exchange])
-    else:
-        query = (
-            "SELECT ticker, exchange, company_name, currency, timezone "
-            "FROM stocks ORDER BY ticker ASC;"
-        )
-        df = pd.read_sql_query(query, conn)
-    conn.close()
-    return df
+    try:
+        if exchange:
+            query = (
+                "SELECT ticker, exchange, company_name, currency, timezone "
+                "FROM stocks WHERE exchange = ? ORDER BY ticker ASC;"
+            )
+            df = pd.read_sql_query(query, conn, params=[exchange])
+        else:
+            query = (
+                "SELECT ticker, exchange, company_name, currency, timezone "
+                "FROM stocks ORDER BY ticker ASC;"
+            )
+            df = pd.read_sql_query(query, conn)
+        return df
+    finally:
+        conn.close()
 
 
 def get_stocks_with_observation_stats(
@@ -384,21 +390,22 @@ def get_observations(
 ) -> pd.DataFrame:
     """Retrieve chronologically ordered market observations for a ticker."""
     conn = get_connection(db_path)
-    query = "SELECT * FROM market_observations WHERE ticker = ?"
-    params: List[Any] = [ticker]
+    try:
+        query = "SELECT * FROM market_observations WHERE ticker = ?"
+        params: List[Any] = [ticker]
 
-    if start_date:
-        query += " AND session_date >= ?"
-        params.append(start_date)
-    if end_date:
-        query += " AND session_date <= ?"
-        params.append(end_date)
+        if start_date:
+            query += " AND session_date >= ?"
+            params.append(start_date)
+        if end_date:
+            query += " AND session_date <= ?"
+            params.append(end_date)
 
-    query += " ORDER BY session_date ASC;"
+        query += " ORDER BY session_date ASC;"
 
-    df = pd.read_sql_query(query, conn, params=params)
-    conn.close()
-    return df
+        return pd.read_sql_query(query, conn, params=params)
+    finally:
+        conn.close()
 
 
 def _sanitize_for_json(obj: Any) -> Any:
@@ -423,22 +430,24 @@ def save_raw_payload(
     """Store raw provider payload as JSON for auditing and reproducibility."""
     conn = get_connection(db_path)
     sanitized = _sanitize_for_json(payload)
-    with conn:
-        conn.execute(
-            """
-            INSERT INTO raw_provider_payloads (
-                ticker, provider, period_start, period_end, payload_json
-            ) VALUES (?, ?, ?, ?, ?);
-            """,
-            (
-                ticker,
-                provider,
-                period_start,
-                period_end,
-                json.dumps(sanitized, default=str),
-            ),
-        )
-    conn.close()
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO raw_provider_payloads (
+                    ticker, provider, period_start, period_end, payload_json
+                ) VALUES (?, ?, ?, ?, ?);
+                """,
+                (
+                    ticker,
+                    provider,
+                    period_start,
+                    period_end,
+                    json.dumps(sanitized, default=str),
+                ),
+            )
+    finally:
+        conn.close()
 
 
 def prune_raw_payloads(
@@ -461,16 +470,18 @@ def prune_raw_payloads(
         raise ValueError(f"retention_days must be >= 1, got {retention_days}")
 
     conn = get_connection(db_path)
-    with conn:
-        cursor = conn.execute(
-            """
-            DELETE FROM raw_provider_payloads
-            WHERE retrieved_at < datetime('now', ?);
-            """,
-            (f"-{int(retention_days)} days",),
-        )
-        deleted_count = cursor.rowcount
-    conn.close()
+    try:
+        with conn:
+            cursor = conn.execute(
+                """
+                DELETE FROM raw_provider_payloads
+                WHERE retrieved_at < datetime('now', ?);
+                """,
+                (f"-{int(retention_days)} days",),
+            )
+            deleted_count = cursor.rowcount
+    finally:
+        conn.close()
     return int(deleted_count)
 
 
@@ -542,42 +553,44 @@ def save_prediction(
     audit_hash = pred.get("audit_hash") or compute_prediction_audit_hash(pred)
 
     conn = get_connection(db_path)
-    with conn:
-        conn.execute(
-            """
-            INSERT INTO predictions (
-                prediction_id, ticker, exchange, currency,
-                forecast_origin_timestamp, forecast_origin_session, origin_price,
-                horizon_type, horizon_sessions, target_session_date,
-                predicted_price, lower_bound, upper_bound, confidence_level,
-                model_name, model_version,
-                adjustment_convention, reproducibility_ref, audit_hash, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-            """,
-            (
-                str(pred["prediction_id"]),
-                str(pred["ticker"]),
-                str(pred["exchange"]),
-                str(pred["currency"]),
-                str(pred["forecast_origin_timestamp"]),
-                str(pred["forecast_origin_session"]),
-                origin_price,
-                str(pred["horizon_type"]),
-                int(pred["horizon_sessions"]),
-                str(pred["target_session_date"]),
-                predicted_price,
-                lower_bound,
-                upper_bound,
-                confidence_level,
-                str(pred["model_name"]),
-                str(pred["model_version"]),
-                str(pred.get("adjustment_convention", "ADJUSTED_CLOSE")),
-                str(pred.get("reproducibility_ref", "")),
-                str(audit_hash),
-                str(pred.get("status", "PENDING")),
-            ),
-        )
-    conn.close()
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO predictions (
+                    prediction_id, ticker, exchange, currency,
+                    forecast_origin_timestamp, forecast_origin_session, origin_price,
+                    horizon_type, horizon_sessions, target_session_date,
+                    predicted_price, lower_bound, upper_bound, confidence_level,
+                    model_name, model_version,
+                    adjustment_convention, reproducibility_ref, audit_hash, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    str(pred["prediction_id"]),
+                    str(pred["ticker"]),
+                    str(pred["exchange"]),
+                    str(pred["currency"]),
+                    str(pred["forecast_origin_timestamp"]),
+                    str(pred["forecast_origin_session"]),
+                    origin_price,
+                    str(pred["horizon_type"]),
+                    int(pred["horizon_sessions"]),
+                    str(pred["target_session_date"]),
+                    predicted_price,
+                    lower_bound,
+                    upper_bound,
+                    confidence_level,
+                    str(pred["model_name"]),
+                    str(pred["model_version"]),
+                    str(pred.get("adjustment_convention", "ADJUSTED_CLOSE")),
+                    str(pred.get("reproducibility_ref", "")),
+                    str(audit_hash),
+                    str(pred.get("status", "PENDING")),
+                ),
+            )
+    finally:
+        conn.close()
     return str(pred["prediction_id"])
 
 
@@ -589,27 +602,28 @@ def get_predictions(
 ) -> pd.DataFrame:
     """Retrieve predictions with optional status, ticker, and horizon filters."""
     conn = get_connection(db_path)
-    query = """
-        SELECT p.*, e.actual_price, e.absolute_error, e.percentage_error, e.direction_correct, e.evaluated_at
-        FROM predictions p
-        LEFT JOIN prediction_evaluations e ON p.prediction_id = e.prediction_id
-        WHERE 1=1
-    """
-    params: List[Any] = []
-    if status:
-        query += " AND p.status = ?"
-        params.append(status)
-    if ticker:
-        query += " AND p.ticker = ?"
-        params.append(ticker)
-    if horizon_type:
-        query += " AND p.horizon_type = ?"
-        params.append(horizon_type)
+    try:
+        query = """
+            SELECT p.*, e.actual_price, e.absolute_error, e.percentage_error, e.direction_correct, e.evaluated_at
+            FROM predictions p
+            LEFT JOIN prediction_evaluations e ON p.prediction_id = e.prediction_id
+            WHERE 1=1
+        """
+        params: List[Any] = []
+        if status:
+            query += " AND p.status = ?"
+            params.append(status)
+        if ticker:
+            query += " AND p.ticker = ?"
+            params.append(ticker)
+        if horizon_type:
+            query += " AND p.horizon_type = ?"
+            params.append(horizon_type)
 
-    query += " ORDER BY p.created_at DESC;"
-    df = pd.read_sql_query(query, conn, params=params)
-    conn.close()
-    return df
+        query += " ORDER BY p.created_at DESC;"
+        return pd.read_sql_query(query, conn, params=params)
+    finally:
+        conn.close()
 
 
 def get_unresolved_predictions(
@@ -704,14 +718,16 @@ def verify_database_integrity(db_path: Optional[Path] = None) -> Dict[str, Any]:
     """
     init_db(db_path)
     conn = get_connection(db_path)
-    cur = conn.cursor()
+    try:
+        cur = conn.cursor()
 
-    cur.execute("SELECT * FROM predictions WHERE audit_hash IS NOT NULL;")
-    pred_rows = [dict(row) for row in cur.fetchall()]
+        cur.execute("SELECT * FROM predictions WHERE audit_hash IS NOT NULL;")
+        pred_rows = [dict(row) for row in cur.fetchall()]
 
-    cur.execute("SELECT * FROM prediction_evaluations WHERE audit_hash IS NOT NULL;")
-    eval_rows = [dict(row) for row in cur.fetchall()]
-    conn.close()
+        cur.execute("SELECT * FROM prediction_evaluations WHERE audit_hash IS NOT NULL;")
+        eval_rows = [dict(row) for row in cur.fetchall()]
+    finally:
+        conn.close()
 
     tampered_predictions = []
     for row in pred_rows:
@@ -809,22 +825,22 @@ def vacuum_database(db_path: Optional[Path] = None) -> Dict[str, Any]:
     size_before = path.stat().st_size
 
     conn = get_connection(path)
-    # Check foreign keys
-    fk_violations = conn.execute("PRAGMA foreign_key_check;").fetchall()
-    if fk_violations:
-        conn.close()
-        raise RuntimeError(f"Database foreign key check failed with {len(fk_violations)} violation(s).")
+    try:
+        # Check foreign keys
+        fk_violations = conn.execute("PRAGMA foreign_key_check;").fetchall()
+        if fk_violations:
+            raise RuntimeError(f"Database foreign key check failed with {len(fk_violations)} violation(s).")
 
-    # Check structural integrity
-    integrity_rows = conn.execute("PRAGMA integrity_check;").fetchall()
-    integrity_status = [row[0] for row in integrity_rows]
-    if "ok" not in integrity_status:
-        conn.close()
-        raise RuntimeError(f"Database integrity check failed: {integrity_status}")
+        # Check structural integrity
+        integrity_rows = conn.execute("PRAGMA integrity_check;").fetchall()
+        integrity_status = [row[0] for row in integrity_rows]
+        if "ok" not in integrity_status:
+            raise RuntimeError(f"Database integrity check failed: {integrity_status}")
 
-    # Reclaim free pages and defragment
-    conn.execute("VACUUM;")
-    conn.close()
+        # Reclaim free pages and defragment
+        conn.execute("VACUUM;")
+    finally:
+        conn.close()
 
     size_after = path.stat().st_size
     reclaimed = max(0, size_before - size_after)
