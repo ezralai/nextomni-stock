@@ -48,27 +48,38 @@ def align_forecasting_target(
 def chronological_train_test_split(
     df: pd.DataFrame,
     train_ratio: float = 0.8,
+    purge_gap: int = 0,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Split time-series data chronologically into train and test sets.
+    """Split time-series data chronologically into train and test sets with optional boundary purging.
 
-    NEVER randomly shuffles rows. First (train_ratio * 100)% rows become the training set,
-    and the remaining rows become the out-of-sample test set.
+    NEVER randomly shuffles rows. When purge_gap > 0 (e.g., h - 1 for multi-horizon targets),
+    drops `purge_gap` boundary rows from the end of the training partition so no training
+    target overlaps the test partition.
 
     Args:
         df: Chronologically sorted DataFrame.
         train_ratio: Fraction of historical observations allocated to training (e.g. 0.8).
+        purge_gap: Number of boundary rows to purge between train and test (default: 0).
 
     Returns:
         Tuple[pd.DataFrame, pd.DataFrame]: (train_df, test_df)
     """
     if not (0.1 <= train_ratio <= 0.9):
         raise ValueError(f"train_ratio must be between 0.1 and 0.9, got {train_ratio}.")
+    if purge_gap < 0:
+        raise ValueError(f"purge_gap must be >= 0, got {purge_gap}.")
 
     if len(df) < 5:
         raise ValueError("DataFrame too small to split chronologically.")
 
     split_idx = int(len(df) * train_ratio)
-    train_df = df.iloc[:split_idx].copy().reset_index(drop=True)
+    train_end = split_idx - purge_gap
+    if train_end < 1:
+        raise ValueError(
+            f"purge_gap ({purge_gap}) leaves no training rows for split_idx ({split_idx})."
+        )
+
+    train_df = df.iloc[:train_end].copy().reset_index(drop=True)
     test_df = df.iloc[split_idx:].copy().reset_index(drop=True)
 
     return train_df, test_df

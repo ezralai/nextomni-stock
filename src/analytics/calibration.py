@@ -155,24 +155,48 @@ def evaluate_interval_calibration(
     """Audit empirical coverage and sharpness across evaluated predictions.
 
     Args:
-        predictions_df: DataFrame containing at least ['lower_bound', 'upper_bound', 'actual_price']
-                        and optionally ['ticker', 'horizon_type'].
-        confidence_level: Nominal target coverage (default: 0.80).
+        predictions_df: DataFrame containing ['lower_bound', 'upper_bound', 'actual_price']
+                        (or legacy aliases) and optionally ['ticker', 'horizon_type'].
+        confidence_level: Nominal target coverage strictly in (0, 1) (default: 0.80).
 
     Returns:
         CalibrationReceipt with empirical coverage, breach rates, and mean Winkler score.
     """
+    if not (0.0 < confidence_level < 1.0):
+        raise ValueError(f"confidence_level must be strictly in (0, 1), got {confidence_level}")
+
     ticker = str(predictions_df["ticker"].iloc[0]) if "ticker" in predictions_df.columns and not predictions_df.empty else None
     horizon = str(predictions_df["horizon_type"].iloc[0]) if "horizon_type" in predictions_df.columns and not predictions_df.empty else None
 
+    lower_col = "lower_bound" if "lower_bound" in predictions_df.columns else "prediction_interval_lower"
+    upper_col = "upper_bound" if "upper_bound" in predictions_df.columns else "prediction_interval_upper"
+    actual_col = "actual_price" if "actual_price" in predictions_df.columns else "actual_target_price"
+
+    if predictions_df.empty or not {lower_col, upper_col, actual_col}.issubset(predictions_df.columns):
+        return CalibrationReceipt(
+            ticker=ticker,
+            horizon_type=horizon,
+            sample_size=0,
+            nominal_confidence_level=confidence_level,
+            empirical_coverage_pct=0.0,
+            coverage_error_pct=round(confidence_level * 100.0, 2),
+            mean_interval_width=0.0,
+            mean_winkler_score=0.0,
+            under_breach_pct=0.0,
+            over_breach_pct=0.0,
+            is_well_calibrated=False,
+            calibration_status="INSUFFICIENT_DATA",
+            diagnostics={"warning": "Insufficient evaluated samples (0/5 required) for calibration audit."},
+        )
+
     # Filter rows with valid bounds and actual settlement price
     valid_mask = (
-        predictions_df["lower_bound"].notna()
-        & predictions_df["upper_bound"].notna()
-        & predictions_df["actual_price"].notna()
-        & (predictions_df["lower_bound"] > 0)
-        & (predictions_df["upper_bound"] >= predictions_df["lower_bound"])
-        & (predictions_df["actual_price"] > 0)
+        predictions_df[lower_col].notna()
+        & predictions_df[upper_col].notna()
+        & predictions_df[actual_col].notna()
+        & (predictions_df[lower_col] > 0)
+        & (predictions_df[upper_col] >= predictions_df[lower_col])
+        & (predictions_df[actual_col] > 0)
     )
     clean_df = predictions_df[valid_mask].copy()
     n = len(clean_df)
@@ -196,9 +220,9 @@ def evaluate_interval_calibration(
             diagnostics={"warning": f"Insufficient evaluated samples ({n}/5 required) for calibration audit."},
         )
 
-    l_vals = clean_df["lower_bound"].astype(float).values
-    u_vals = clean_df["upper_bound"].astype(float).values
-    y_vals = clean_df["actual_price"].astype(float).values
+    l_vals = clean_df[lower_col].astype(float).values
+    u_vals = clean_df[upper_col].astype(float).values
+    y_vals = clean_df[actual_col].astype(float).values
 
     # Coverage indicators
     contained = (y_vals >= l_vals) & (y_vals <= u_vals)

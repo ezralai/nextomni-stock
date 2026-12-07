@@ -8,13 +8,14 @@ to be considered practically useful.
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
-import exchange_calendars as xcals
 import pandas as pd
 
 from src.config import DATABASE_PATH, PRICE_COLUMN, SUPPORTED_EXCHANGES
 from src.data.db import get_observations
+from src.data.session_status import get_exchange_calendar
 from src.evaluation.metrics import calculate_all_metrics
 from src.models.splitter import align_forecasting_target, chronological_train_test_split
+from src.security.validators import validate_ticker
 
 
 class PersistenceBaselineModel:
@@ -100,18 +101,21 @@ class PersistenceBaselineModel:
         """
         if exchange not in SUPPORTED_EXCHANGES:
             raise ValueError(f"Unsupported exchange '{exchange}'")
+        if horizon_sessions < 1:
+            raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
 
+        clean_ticker = validate_ticker(ticker)
         cfg = SUPPORTED_EXCHANGES[exchange]
-        df = get_observations(ticker, db_path=db_path)
+        df = get_observations(clean_ticker, db_path=db_path)
         if df.empty:
-            raise ValueError(f"No market observations found in database for ticker '{ticker}'.")
+            raise ValueError(f"No market observations found in database for ticker '{clean_ticker}'.")
 
         latest_obs = df.iloc[-1]
         origin_session = str(latest_obs["session_date"])
         origin_price = float(latest_obs[PRICE_COLUMN])
 
-        # Resolve exact target date using exchange calendar
-        calendar = xcals.get_calendar(exchange)
+        # Resolve exact target date using cached exchange calendar
+        calendar = get_exchange_calendar(exchange)
         origin_ts = pd.Timestamp(origin_session)
 
         # Advance horizon_sessions forward in the exchange calendar
