@@ -48,13 +48,9 @@ class SessionStatusInfo:
 class ExchangeSessionEngine:
     """Engine computing live trading session states and countdowns."""
 
-    _calendars = {}
-
     @classmethod
     def get_calendar(cls, exchange: str):
-        if exchange not in cls._calendars:
-            cls._calendars[exchange] = xcals.get_calendar(exchange)
-        return cls._calendars[exchange]
+        return get_exchange_calendar(exchange)
 
     @classmethod
     def _find_next_session(cls, cal, date_str: str) -> pd.Timestamp:

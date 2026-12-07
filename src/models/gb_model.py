@@ -90,7 +90,7 @@ class GradientBoostingForecaster(BaseForecaster):
         # Target variable: fractional percentage return
         y_t = np.asarray(y_target_price, dtype=float)
         p_o = np.asarray(p_origin, dtype=float)
-        y_return = (y_t - p_o) / p_o
+        y_return = (y_t - p_o) / np.maximum(p_o, 1e-6)
 
         # 1. Fit scaler strictly on training features (ZERO DATA LEAKAGE)
         X_scaled = self.scaler.fit_transform(X)
@@ -98,7 +98,7 @@ class GradientBoostingForecaster(BaseForecaster):
         # 2. Fit tree ensemble point predictor
         self.model.fit(X_scaled, y_return)
         residuals = y_return - self.model.predict(X_scaled)
-        self.residual_std_ = float(np.std(residuals)) if len(residuals) > 1 else 0.015
+        self.residual_std_ = max(float(np.std(residuals)), 1e-4) if len(residuals) > 1 else 0.015
 
         # 3. Fit non-parametric quantile regressors (10th and 90th percentiles for 80% CI)
         if fit_quantiles:
@@ -132,7 +132,7 @@ class GradientBoostingForecaster(BaseForecaster):
         pred_return = self.model.predict(X_scaled)
 
         p_orig = np.asarray(p_origin, dtype=float)
-        pred_price = p_orig * (1.0 + pred_return)
+        pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
         return pred_price
 
     def predict_interval(
@@ -141,7 +141,7 @@ class GradientBoostingForecaster(BaseForecaster):
         p_origin: Union[pd.Series, np.ndarray, float],
         confidence_level: float = 0.80,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Predict price levels and calibrated confidence interval bounds.
+        """Predict price levels and physically non-negative confidence interval bounds.
 
         Leverages non-parametric quantile regression for 80% CI (10th/90th percentiles)
         to capture asymmetric return skewness, falling back to residual standard error
@@ -149,19 +149,21 @@ class GradientBoostingForecaster(BaseForecaster):
         """
         if not self._fitted:
             raise RuntimeError("Model must be fitted before calling predict_interval.")
+        if not (0.0 < confidence_level < 1.0):
+            raise ValueError(f"confidence_level must be strictly in (0, 1), got {confidence_level}")
 
         X_scaled = self.scaler.transform(X[self.feature_names])
         pred_return = self.model.predict(X_scaled)
         p_orig = np.asarray(p_origin, dtype=float)
-        pred_price = p_orig * (1.0 + pred_return)
+        pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
 
         # 1. Use empirical quantile trees when evaluating 80% CI
         if abs(confidence_level - 0.80) < 1e-4 and getattr(self, "_quantile_fitted", False):
             q_lower_return = self.lower_quantile_model.predict(X_scaled)
             q_upper_return = self.upper_quantile_model.predict(X_scaled)
-            lower_price = p_orig * (1.0 + q_lower_return)
-            upper_price = p_orig * (1.0 + q_upper_return)
-            # Enforce monotonicity: lower <= pred <= upper
+            lower_price = np.maximum(p_orig * (1.0 + q_lower_return), 0.01)
+            upper_price = np.maximum(p_orig * (1.0 + q_upper_return), 0.01)
+            # Enforce monotonicity: 0.01 <= lower <= pred <= upper
             lower_price = np.minimum(lower_price, pred_price)
             upper_price = np.maximum(upper_price, pred_price)
             return pred_price, lower_price, upper_price
@@ -171,8 +173,8 @@ class GradientBoostingForecaster(BaseForecaster):
         z = float(stats.norm.ppf(0.5 + confidence_level / 2.0))
         lower_return = pred_return - (z * self.residual_std_)
         upper_return = pred_return + (z * self.residual_std_)
-        lower_price = p_orig * (1.0 + lower_return)
-        upper_price = p_orig * (1.0 + upper_return)
+        lower_price = np.minimum(np.maximum(p_orig * (1.0 + lower_return), 0.01), pred_price)
+        upper_price = np.maximum(p_orig * (1.0 + upper_return), pred_price)
         return pred_price, lower_price, upper_price
 
     def get_feature_importances(self) -> Dict[str, float]:

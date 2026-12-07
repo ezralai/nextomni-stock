@@ -55,7 +55,7 @@ class LinearRegressionForecaster(BaseForecaster):
         # Target variable: fractional return from t to t+k
         y_t = np.asarray(y_target_price, dtype=float)
         p_o = np.asarray(p_origin, dtype=float)
-        y_return = (y_t - p_o) / p_o
+        y_return = (y_t - p_o) / np.maximum(p_o, 1e-6)
 
         # 1. Fit scaler strictly on training features
         X_scaled = self.scaler.fit_transform(X)
@@ -63,7 +63,7 @@ class LinearRegressionForecaster(BaseForecaster):
         # 2. Fit Ridge regression on scaled features and target return
         self.model.fit(X_scaled, y_return)
         residuals = y_return - self.model.predict(X_scaled)
-        self.residual_std_ = float(np.std(residuals)) if len(residuals) > 1 else 0.015
+        self.residual_std_ = max(float(np.std(residuals)), 1e-4) if len(residuals) > 1 else 0.015
         self._fitted = True
         return self
 
@@ -86,8 +86,8 @@ class LinearRegressionForecaster(BaseForecaster):
         pred_return = self.model.predict(X_scaled)
 
         p_orig = np.asarray(p_origin, dtype=float)
-        # Convert predicted return to price level: P_pred = P_t * (1 + r_pred)
-        pred_price = p_orig * (1.0 + pred_return)
+        # Convert predicted return to physically non-negative price level
+        pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
         return pred_price
 
     def predict_interval(
@@ -96,9 +96,11 @@ class LinearRegressionForecaster(BaseForecaster):
         p_origin: Union[pd.Series, np.ndarray, float],
         confidence_level: float = 0.80,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Predict price levels and calibrated confidence interval bounds."""
+        """Predict price levels and physically non-negative confidence interval bounds."""
         if not self.is_fitted:
             raise RuntimeError("Model must be fitted before calling predict_interval.")
+        if not (0.0 < confidence_level < 1.0):
+            raise ValueError(f"confidence_level must be strictly in (0, 1), got {confidence_level}")
 
         from scipy import stats
         z = float(stats.norm.ppf(0.5 + confidence_level / 2.0))
@@ -107,12 +109,12 @@ class LinearRegressionForecaster(BaseForecaster):
         pred_return = self.model.predict(X_scaled)
         p_orig = np.asarray(p_origin, dtype=float)
 
-        pred_price = p_orig * (1.0 + pred_return)
+        pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
         lower_return = pred_return - (z * self.residual_std_)
         upper_return = pred_return + (z * self.residual_std_)
 
-        lower_price = p_orig * (1.0 + lower_return)
-        upper_price = p_orig * (1.0 + upper_return)
+        lower_price = np.minimum(np.maximum(p_orig * (1.0 + lower_return), 0.01), pred_price)
+        upper_price = np.maximum(p_orig * (1.0 + upper_return), pred_price)
         return pred_price, lower_price, upper_price
 
     def get_coefficients(self) -> Dict[str, float]:
