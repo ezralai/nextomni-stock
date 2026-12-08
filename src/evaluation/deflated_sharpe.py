@@ -27,9 +27,9 @@ from scipy.stats import kurtosis as scipy_kurtosis
 from scipy.stats import norm
 from scipy.stats import skew as scipy_skew
 
+from src.security.audit import compute_receipt_hmac
 from src.security.validators import assert_finite_number, validate_ticker
 
-DSR_SIGNING_KEY = b"nextomni_deflated_sharpe_secret_key_v1"
 EULER_MASCHERONI = 0.57721566490153286
 
 
@@ -71,7 +71,7 @@ class DeflatedSharpeReceipt:
             f"{self.num_trials}:{self.deflated_sharpe_ratio:.4f}:"
             f"{self.is_statistically_significant}:{self.overfitting_status}"
         )
-        return hmac.new(DSR_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("dsr", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

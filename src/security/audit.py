@@ -143,6 +143,17 @@ def _resolve_hmac_secret(secret_key: Optional[str] = None) -> bytes:
     return str(resolved).encode("utf-8")
 
 
+def compute_receipt_hmac(
+    namespace: str,
+    payload: str,
+    secret_key: Optional[str] = None,
+) -> str:
+    """Compute a domain-separated HMAC-SHA256 digest for analytical/evaluation audit receipts."""
+    key_bytes = _resolve_hmac_secret(secret_key)
+    message = f"{namespace}:{payload}".encode("utf-8")
+    return hmac.new(key_bytes, message, hashlib.sha256).hexdigest()
+
+
 def sign_model_artifact(
     artifact_path: Any,
     secret_key: Optional[str] = None,

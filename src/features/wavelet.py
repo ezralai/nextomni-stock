@@ -17,10 +17,8 @@ import numpy as np
 import pandas as pd
 
 from src.config import PRICE_COLUMN
+from src.security.audit import compute_receipt_hmac
 from src.security.validators import validate_ticker
-
-
-WAVELET_SIGNING_KEY = b"nextomni_wavelet_denoising_audit_key_v1"
 
 
 @dataclass
@@ -51,7 +49,7 @@ class WaveletReceipt:
             f"{self.noise_sigma_hat:.6f}:{self.universal_threshold:.6f}:{self.snr_db:.2f}:"
             f"{self.latest_raw_price:.4f}:{self.latest_denoised_price:.4f}"
         )
-        return hmac.new(WAVELET_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("wavelet", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt provenance against unauthorized tampering."""
@@ -100,17 +98,15 @@ def compute_modwt_decomposition(
 
     for j in range(1, max_j + 1):
         step = 2 ** (j - 1)
-        w_j = np.zeros(n, dtype=float)
-        v_next = np.zeros(n, dtype=float)
+        v_past = np.empty_like(v_prev)
+        pad_len = min(step, n)
+        v_past[:pad_len] = v_prev[0]
+        if step < n:
+            v_past[step:] = v_prev[:-step]
 
-        for t in range(n):
-            past_idx = t - step
-            v_past = v_prev[past_idx] if past_idx >= 0 else v_prev[0]
-            v_curr = v_prev[t]
-
-            # Dyadic MODWT filter operations
-            w_j[t] = 0.5 * (v_curr - v_past)
-            v_next[t] = 0.5 * (v_curr + v_past)
+        # Vectorized causal dyadic MODWT filter operations
+        w_j = 0.5 * (v_prev - v_past)
+        v_next = 0.5 * (v_prev + v_past)
 
         details[j] = w_j
         v_prev = v_next

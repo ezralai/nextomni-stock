@@ -26,9 +26,8 @@ from sklearn.feature_selection import mutual_info_regression
 
 from src.data.db import get_observations
 from src.features.builder import ALL_FEATURE_COLUMNS, build_feature_matrix
+from src.security.audit import compute_receipt_hmac
 from src.security.validators import assert_finite_number, validate_ticker
-
-MRMR_SIGNING_KEY = b"nextomni_mrmr_feature_selection_key_v1"
 
 
 @dataclass
@@ -80,7 +79,7 @@ class MRMRReceipt:
             f"{','.join(self.selected_features)}:{self.mean_selected_correlation:.4f}:"
             f"{self.redundancy_reduction_pct:.4f}"
         )
-        return hmac.new(MRMR_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("mrmr", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

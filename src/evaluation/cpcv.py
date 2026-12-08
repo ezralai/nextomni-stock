@@ -28,9 +28,8 @@ from sklearn.preprocessing import StandardScaler
 
 from src.config import PRICE_COLUMN
 from src.features.builder import build_feature_matrix
+from src.security.audit import compute_receipt_hmac
 from src.security.validators import assert_finite_number, validate_ticker
-
-CPCV_SIGNING_KEY = b"nextomni_cpcv_validation_secret_key_v1"
 
 
 @dataclass
@@ -73,7 +72,7 @@ class CpcvReceipt:
             f"{self.mean_model_mae:.4f}:{self.directional_accuracy_pct:.2f}:"
             f"{self.probability_of_backtest_overfitting_pct:.2f}:{self.cpcv_status}"
         )
-        return hmac.new(CPCV_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("cpcv", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

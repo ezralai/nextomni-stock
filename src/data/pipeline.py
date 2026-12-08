@@ -20,7 +20,13 @@ from src.data.db import (
 )
 from src.data.session_status import get_exchange_calendar
 from src.data.yfinance_provider import YahooFinanceProvider
-from src.security.validators import validate_ohlc_integrity
+from src.security.validators import (
+    SecurityValidationError,
+    validate_exchange,
+    validate_ohlc_integrity,
+    validate_session_date,
+    validate_ticker,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -45,20 +51,16 @@ class DataPipeline:
         start_date: str,
         end_date: str,
     ) -> None:
-        """Validate ticker, exchange, and date ranges."""
-        if exchange not in SUPPORTED_EXCHANGES:
-            raise ValueError(
-                f"Unsupported exchange '{exchange}'. Supported exchanges: {list(SUPPORTED_EXCHANGES.keys())}"
-            )
+        """Validate ticker, exchange, and date ranges against security allowlists."""
+        validate_exchange(exchange)
+        if not ticker or not str(ticker).strip():
+            raise SecurityValidationError("Ticker cannot be empty.")
+        validate_ticker(ticker)
+        clean_start = validate_session_date(start_date)
+        clean_end = validate_session_date(end_date)
 
-        if not ticker or not ticker.strip():
-            raise ValueError("Ticker cannot be empty.")
-
-        try:
-            start_dt = datetime.strptime(start_date, "%Y-%m-%d")
-            end_dt = datetime.strptime(end_date, "%Y-%m-%d")
-        except ValueError as e:
-            raise ValueError(f"Invalid date format. Expected YYYY-MM-DD: {e}")
+        start_dt = datetime.strptime(clean_start, "%Y-%m-%d")
+        end_dt = datetime.strptime(clean_end, "%Y-%m-%d")
 
         if start_dt > end_dt:
             raise ValueError(
@@ -91,6 +93,8 @@ class DataPipeline:
             logger.warning(
                 f"Sanitized and discarded {dropped_count} invalid OHLC quote(s) for exchange {exchange}."
             )
+        if cleaned.empty:
+            return cleaned, []
 
         # 4. Exchange Calendar Cross-Reference
         # Identify if any observed dates fall on known non-trading days or holidays
@@ -162,6 +166,15 @@ class DataPipeline:
         cleaned_df, missing_calendar_sessions = self.clean_and_validate_data(
             raw_df, exchange
         )
+
+        if cleaned_df.empty:
+            return {
+                "ticker": ticker,
+                "exchange": exchange,
+                "status": "NO_DATA",
+                "sessions_synced": 0,
+                "missing_calendar_sessions": [],
+            }
 
         # 5. Persist cleaned observations to SQLite
         saved_count = save_observations(cleaned_df, db_path=self.db_path)
