@@ -60,13 +60,14 @@ def classify_bulk_volume(
     if n == 0 or len(v_series) == 0:
         return pd.Series(dtype=float), pd.Series(dtype=float), pd.Series(dtype=float)
 
-    # Calculate price change returns
-    returns = p_series.pct_change().fillna(0.0)
+    # Calculate price change returns (sanitize any +/-inf from zero-price bars)
+    returns = p_series.pct_change().replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
-    # Rolling volatility of price returns
+    # Strictly causal rolling volatility: warm-up uses causal expanding std (never full-series std)
     min_w = max(3, min(window, 5))
-    rolling_std = returns.rolling(window=window, min_periods=min_w).std().fillna(returns.std())
-    rolling_std = rolling_std.replace(0.0, 1e-4).fillna(1e-4)
+    causal_expanding_std = returns.expanding(min_periods=2).std()
+    rolling_std = returns.rolling(window=window, min_periods=min_w).std().fillna(causal_expanding_std)
+    rolling_std = rolling_std.where(rolling_std > 1e-12, 1e-4).fillna(1e-4)
 
     # Standardized return innovations
     z_scores = returns / rolling_std

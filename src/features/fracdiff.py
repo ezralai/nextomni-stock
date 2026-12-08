@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 from scipy import interpolate
 
-FRACDIFF_SIGNING_KEY = b"nextomni_fracdiff_secret_audit_key_v1"
+from src.security.audit import compute_receipt_hmac
 
 # Standard MacKinnon (2010) asymptotic critical values for OLS regression with constant (no trend)
 ADF_CRITICAL_1PCT = -3.434
@@ -70,7 +70,7 @@ class FracDiffReceipt:
             f"{self.threshold:.6f}:{self.retained_memory_corr:.4f}:{self.raw_to_diff1_corr:.4f}:"
             f"{self.adf_stat:.4f}:{self.adf_pvalue:.4f}:{1 if self.is_stationary else 0}"
         )
-        return hmac.new(FRACDIFF_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("fracdiff", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt against unauthorized record modification."""
