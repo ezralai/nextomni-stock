@@ -56,7 +56,7 @@ def compute_amihud_illiquidity(
     """
     dollar_vol = prices.astype(float) * volumes.astype(float)
     safe_dollar_vol = np.maximum(dollar_vol, 1.0)
-    abs_ret = np.abs(returns.astype(float))
+    abs_ret = np.abs(returns.astype(float).replace([np.inf, -np.inf], np.nan))
 
     daily_illiq = (abs_ret / safe_dollar_vol) * 1e6
     min_p = max(1, min(window, 5))
@@ -107,7 +107,6 @@ def compute_corwin_schultz_spread(
     gamma = (np.log(h_2d / np.maximum(l_2d, 1e-4))) ** 2
 
     k = 3.0 - 2.0 * math.sqrt(2.0)
-    sqrt_2 = math.sqrt(2.0)
 
     # alpha estimator
     term1 = (np.sqrt(2.0 * np.maximum(beta, 0.0)) - np.sqrt(np.maximum(beta, 0.0))) / k
@@ -145,7 +144,7 @@ def compute_kyle_lambda_proxy(
     min_p_k = max(1, min(window, 5))
     mean_v = volumes.rolling(window=window, min_periods=min_p_k).mean().fillna(1.0)
     norm_vol = volumes / np.maximum(mean_v, 1.0)
-    abs_ret = np.abs(returns)
+    abs_ret = np.abs(returns.astype(float).replace([np.inf, -np.inf], np.nan))
 
     lambda_proxy = abs_ret / np.maximum(norm_vol, 0.01)
     rolling_lambda = lambda_proxy.rolling(window=window, min_periods=min_p_k).mean().fillna(0.0)
