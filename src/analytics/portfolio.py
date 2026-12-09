@@ -16,10 +16,9 @@ from scipy.optimize import minimize
 import scipy.spatial.distance as ssd
 from sklearn.covariance import LedoitWolf
 
-from src.analytics.screener import ScreenerRecord, screen_asset_universe
+from src.analytics.screener import ScreenerRecord
 from src.config import PRICE_COLUMN
 from src.data.db import get_observations
-from src.security.validators import assert_finite_number, validate_exchange
 
 
 
@@ -83,8 +82,9 @@ def build_aligned_returns_matrix(
             continue
         clean = obs_df.sort_values("session_date").drop_duplicates(subset=["session_date"])
         prices = clean[PRICE_COLUMN].astype(float)
-        ret = prices.pct_change().dropna()
-        ret.index = clean["session_date"].iloc[1:]
+        ret = prices.pct_change().replace([np.inf, -np.inf], np.nan)
+        ret.index = clean["session_date"]
+        ret = ret.dropna()
         returns_dict[ticker] = ret
 
     if not returns_dict:
@@ -107,7 +107,8 @@ def compute_ledoit_wolf_covariance(returns_df: pd.DataFrame) -> LedoitWolfReceip
         LedoitWolfReceipt with shrunk covariance, correlation, and condition metrics.
     """
     tickers = list(returns_df.columns)
-    n_obs, n_assets = returns_df.shape
+    clean_returns_df = returns_df.replace([np.inf, -np.inf], np.nan).dropna(how="any")
+    n_obs, n_assets = clean_returns_df.shape
 
     if n_assets == 0 or n_obs < 5:
         empty_mat = pd.DataFrame()
@@ -123,12 +124,12 @@ def compute_ledoit_wolf_covariance(returns_df: pd.DataFrame) -> LedoitWolfReceip
 
     # Analytical Ledoit-Wolf shrinkage
     lw = LedoitWolf()
-    lw.fit(returns_df.values)
+    lw.fit(clean_returns_df.values)
     shrunk_cov = lw.covariance_
     shrinkage = float(lw.shrinkage_)
 
     # Sample covariance for condition comparison
-    sample_cov = np.cov(returns_df.values, rowvar=False)
+    sample_cov = np.cov(clean_returns_df.values, rowvar=False)
     if n_assets == 1:
         sample_cov = np.array([[float(sample_cov)]])
         shrunk_cov = np.array([[float(shrunk_cov)]])
@@ -585,12 +586,29 @@ def optimize_alpha_portfolio(
 
     # Reindex expected returns to common tickers
     ticker_indices = [tickers.index(t) for t in common_tickers]
-    sub_returns = returns_df[common_tickers]
+    sub_returns = returns_df[common_tickers].replace([np.inf, -np.inf], np.nan).dropna(how="any")
     mu = exp_returns[ticker_indices]
     n = len(common_tickers)
 
     # Compute Ledoit-Wolf annualized covariance: Sigma_ann = Sigma_daily * 252
     lw_receipt = compute_ledoit_wolf_covariance(sub_returns)
+    if lw_receipt.shrunk_covariance.empty:
+        eq_w = {t: round(1.0 / n, 4) for t in common_tickers}
+        eq_ret = float(np.mean(mu) * 100.0)
+        return PortfolioReceipt(
+            mode="equal_weight",
+            tickers=common_tickers,
+            weights=eq_w,
+            expected_annual_return_pct=round(eq_ret, 2),
+            annualized_volatility_pct=20.0,
+            sharpe_ratio=round((eq_ret / 100.0 - risk_free_rate) / 0.20, 3),
+            shrinkage_intensity=0.0,
+            risk_contributions_pct={t: round(100.0 / n, 2) for t in common_tickers},
+            effective_number_of_assets=float(n),
+            horizon_sessions=horizon,
+            cvar_95_pct=2.5,
+        )
+
     cov_daily = lw_receipt.shrunk_covariance.values
     cov_ann = cov_daily * 252.0
 
@@ -652,7 +670,8 @@ def optimize_alpha_portfolio(
 
     # Clean and normalize weights
     opt_weights = np.maximum(opt_weights, 0.0)
-    opt_weights /= np.sum(opt_weights)
+    total_w = float(np.sum(opt_weights))
+    opt_weights = opt_weights / total_w if total_w > 0 else w0
 
     # Compute realized portfolio metrics
     port_exp_return = float(opt_weights.T @ mu)

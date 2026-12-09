@@ -45,7 +45,15 @@ def calculate_directional_probability(
     Returns:
         Tuple of (win_probability, conviction_string).
     """
-    safe_std = max(float(residual_std), min_std) if math.isfinite(residual_std) and residual_std > 0 else min_std
+    if not math.isfinite(expected_return):
+        return 0.5, "NEUTRAL"
+
+    safe_min_std = float(min_std) if math.isfinite(min_std) and min_std > 0 else 1e-4
+    safe_std = (
+        max(float(residual_std), safe_min_std)
+        if math.isfinite(residual_std) and residual_std > 0
+        else safe_min_std
+    )
     z = float(expected_return) / safe_std
 
     # Gaussian cumulative distribution function via math.erf

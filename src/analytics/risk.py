@@ -5,6 +5,7 @@ and Conditional Value-at-Risk (Expected Shortfall / CVaR) across multi-horizon f
 """
 
 from dataclasses import asdict, dataclass
+import math
 from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
@@ -18,6 +19,14 @@ def _clean_returns_series(returns: Union[np.ndarray, pd.Series, List[float]]) ->
     arr = np.asarray(returns, dtype=float)
     clean = arr[np.isfinite(arr)]
     return clean
+
+
+def _validate_confidence_level(confidence_level: float) -> float:
+    """Validate that confidence_level is a finite float strictly in (0.0, 1.0)."""
+    val = float(confidence_level)
+    if not math.isfinite(val) or not (0.0 < val < 1.0):
+        raise ValueError(f"confidence_level must be strictly between 0 and 1, got {confidence_level}")
+    return val
 
 
 def calculate_var_gaussian(
@@ -35,6 +44,7 @@ def calculate_var_gaussian(
     Returns:
         VaR expressed as a positive percentage (e.g. 0.025 for 2.5% loss).
     """
+    confidence_level = _validate_confidence_level(confidence_level)
     clean = _clean_returns_series(returns)
     if len(clean) < 5:
         return 0.0
@@ -64,6 +74,7 @@ def calculate_var_cornish_fisher(
     Returns:
         VaR expressed as a positive percentage loss.
     """
+    confidence_level = _validate_confidence_level(confidence_level)
     clean = _clean_returns_series(returns)
     if len(clean) < 10:
         return calculate_var_gaussian(clean, confidence_level)
@@ -73,8 +84,10 @@ def calculate_var_cornish_fisher(
     if sigma <= 1e-9:
         return 0.0
 
-    s = float(stats.skew(clean))
-    k = float(stats.kurtosis(clean))  # Fisher excess kurtosis (normal = 0)
+    raw_s = float(stats.skew(clean))
+    raw_k = float(stats.kurtosis(clean))  # Fisher excess kurtosis (normal = 0)
+    s = raw_s if math.isfinite(raw_s) else 0.0
+    k = raw_k if math.isfinite(raw_k) else 0.0
 
     z = float(stats.norm.ppf(1.0 - confidence_level))
     # Cornish-Fisher quantile polynomial
@@ -84,6 +97,8 @@ def calculate_var_cornish_fisher(
         + (k / 24.0) * (z**3 - 3.0 * z)
         - ((s**2) / 36.0) * (2.0 * z**3 - 5.0 * z)
     )
+    if not math.isfinite(z_cf):
+        z_cf = z
 
     var = -(mu + z_cf * sigma)
     return round(float(max(var, 0.0)), 6)
@@ -102,6 +117,7 @@ def calculate_var_historical(
     Returns:
         Historical VaR expressed as a positive percentage loss.
     """
+    confidence_level = _validate_confidence_level(confidence_level)
     clean = _clean_returns_series(returns)
     if len(clean) < 5:
         return 0.0
@@ -127,6 +143,7 @@ def calculate_cvar_historical(
     Returns:
         CVaR expressed as a positive percentage loss.
     """
+    confidence_level = _validate_confidence_level(confidence_level)
     clean = _clean_returns_series(returns)
     if len(clean) < 5:
         return 0.0
@@ -161,20 +178,23 @@ def compute_multi_horizon_risk_profile(
     if df.empty or PRICE_COLUMN not in df.columns:
         return {}
 
-    prices = df[PRICE_COLUMN].dropna().values
+    raw_prices = pd.to_numeric(df[PRICE_COLUMN], errors="coerce").to_numpy(dtype=float)
+    prices = raw_prices[np.isfinite(raw_prices) & (raw_prices > 0)]
     if len(prices) < 15:
         return {}
 
-    daily_returns = np.diff(prices) / prices[:-1]
+    daily_returns = _clean_returns_series(np.diff(prices) / prices[:-1])
     results: Dict[str, Dict[str, float]] = {}
 
     horizon_names = {1: "1_SESSION", 5: "5_SESSIONS", 21: "21_SESSIONS"}
 
     for h in horizons:
+        if h < 1:
+            raise ValueError(f"Horizon must be >= 1 session, got {h}")
         h_key = horizon_names.get(h, f"{h}_SESSIONS")
         # Empirical k-step forward returns
         if len(prices) > h:
-            h_returns = (prices[h:] - prices[:-h]) / prices[:-h]
+            h_returns = _clean_returns_series((prices[h:] - prices[:-h]) / prices[:-h])
         else:
             # Fallback square root scaling of daily returns: r_h ~ r_1 * sqrt(h)
             h_returns = daily_returns * np.sqrt(h)
@@ -186,6 +206,11 @@ def compute_multi_horizon_risk_profile(
         cvar_95_hist = calculate_cvar_historical(h_returns, 0.95)
         cvar_99_hist = calculate_cvar_historical(h_returns, 0.99)
 
+        raw_skew = float(stats.skew(h_returns)) if len(h_returns) > 3 else 0.0
+        raw_kurt = float(stats.kurtosis(h_returns)) if len(h_returns) > 3 else 0.0
+        skew_val = round(raw_skew, 3) if math.isfinite(raw_skew) else 0.0
+        kurt_val = round(raw_kurt, 3) if math.isfinite(raw_kurt) else 0.0
+
         results[h_key] = {
             "horizon_sessions": float(h),
             "var_95_gaussian_pct": round(var_95_g * 100.0, 3),
@@ -194,8 +219,8 @@ def compute_multi_horizon_risk_profile(
             "var_95_historical_pct": round(var_95_hist * 100.0, 3),
             "cvar_95_historical_pct": round(cvar_95_hist * 100.0, 3),
             "cvar_99_historical_pct": round(cvar_99_hist * 100.0, 3),
-            "skewness": round(float(stats.skew(h_returns)), 3) if len(h_returns) > 3 else 0.0,
-            "excess_kurtosis": round(float(stats.kurtosis(h_returns)), 3) if len(h_returns) > 3 else 0.0,
+            "skewness": skew_val,
+            "excess_kurtosis": kurt_val,
         }
 
     return results
@@ -225,10 +250,15 @@ def simulate_macro_stress_scenarios(
     if len(df) < 5 or price_col not in df.columns:
         return []
 
-    prices = df[price_col].dropna().values
+    raw_prices = pd.to_numeric(df[price_col], errors="coerce").to_numpy(dtype=float)
+    prices = raw_prices[np.isfinite(raw_prices) & (raw_prices > 0)]
+    if len(prices) < 2:
+        return []
+
     latest_price = float(prices[-1])
-    daily_returns = np.diff(prices) / prices[:-1]
-    ticker_ann_vol = float(np.std(daily_returns, ddof=1) * np.sqrt(252)) if len(daily_returns) > 1 else 0.20
+    daily_returns = _clean_returns_series(np.diff(prices) / prices[:-1])
+    raw_ann_vol = float(np.std(daily_returns, ddof=1) * np.sqrt(252)) if len(daily_returns) > 1 else 0.20
+    ticker_ann_vol = raw_ann_vol if math.isfinite(raw_ann_vol) else 0.20
 
     market_benchmark_vol = 0.16
     vol_beta = max(0.5, min(2.5, ticker_ann_vol / market_benchmark_vol))
@@ -267,9 +297,9 @@ def simulate_macro_stress_scenarios(
     results = []
     for sc in scenarios:
         shock = sc["benchmark_shock_pct"] * vol_beta
-        loss_pct = round(abs(shock), 2)
-        loss_dollars = round(position_value * (loss_pct / 100.0), 2)
-        post_stress_price = round(latest_price * (1.0 - (loss_pct / 100.0)), 2)
+        loss_pct = round(min(100.0, abs(shock)), 2)
+        loss_dollars = round(max(0.0, float(position_value)) * (loss_pct / 100.0), 2)
+        post_stress_price = round(max(0.0, latest_price * (1.0 - (loss_pct / 100.0))), 2)
 
         results.append(
             {
@@ -351,6 +381,7 @@ def calculate_dar(
     Returns:
         DaR expressed as a percentage (e.g., 14.5 for 14.5% drawdown).
     """
+    confidence_level = _validate_confidence_level(confidence_level)
     arr = np.asarray(drawdowns, dtype=float)
     clean = arr[np.isfinite(arr)]
     if len(clean) < 5:
@@ -375,6 +406,7 @@ def calculate_cdar(
     Returns:
         CDaR expressed as a positive percentage (e.g., 18.2 for 18.2% conditional drawdown).
     """
+    confidence_level = _validate_confidence_level(confidence_level)
     arr = np.asarray(drawdowns, dtype=float)
     clean = arr[np.isfinite(arr)]
     if len(clean) < 5:
