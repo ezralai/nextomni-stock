@@ -69,7 +69,7 @@ def run_system_health_audit(
     try:
         integrity_rows = conn.execute("PRAGMA integrity_check;").fetchall()
         integrity_status = [row[0] for row in integrity_rows]
-        db_intact = "ok" in integrity_status
+        db_intact = integrity_status == ["ok"]
         db_status = "PASS" if db_intact else "FAIL"
         if not db_intact:
             issues.append(f"Database integrity check failed: {integrity_status}")
@@ -90,8 +90,12 @@ def run_system_health_audit(
     n_preds = audit_rep["predictions_audited"]
     n_evals = audit_rep["evaluations_audited"]
     tampered_preds = audit_rep["tampered_predictions"]
+    tampered_evals = audit_rep.get("tampered_evaluations", [])
+    total_tampered = len(tampered_preds) + len(tampered_evals)
     if not pred_intact:
-        issues.append(f"Cryptographic prediction tamper detected ({len(tampered_preds)} tampered records)")
+        issues.append(
+            f"Cryptographic audit tamper detected ({len(tampered_preds)} predictions, {len(tampered_evals)} evaluations)"
+        )
 
     # 4. Cryptographic HMAC-SHA256 Model Artifact Signatures
     joblib_files = list(target_models.rglob("*.joblib")) if target_models.exists() else []
@@ -159,7 +163,7 @@ def run_system_health_audit(
         prediction_audit=pred_status,
         audited_predictions_count=n_preds,
         audited_evaluations_count=n_evals,
-        tampered_predictions_count=len(tampered_preds),
+        tampered_predictions_count=total_tampered,
         model_signatures=model_sig_status,
         verified_models_count=verified_models_count,
         tampered_models=tampered_models,

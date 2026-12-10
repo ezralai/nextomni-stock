@@ -49,15 +49,22 @@ def detect_market_regime(df: pd.DataFrame) -> MarketRegimeReceipt:
     Raises:
         ValueError: If df has fewer than 20 observations.
     """
-    if len(df) < 20:
-        raise ValueError(f"Insufficient observations ({len(df)}) for market regime detection (min 20 required).")
+    if df.empty or PRICE_COLUMN not in df.columns:
+        raise ValueError(f"Input DataFrame must contain '{PRICE_COLUMN}' with at least 20 observations.")
 
-    clean = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
-    prices = clean[PRICE_COLUMN].astype(float)
+    clean = df.copy()
+    if "session_date" in clean.columns:
+        clean = clean.sort_values("session_date", ascending=True)
+    clean = clean.reset_index(drop=True)
+
+    raw_prices = pd.to_numeric(clean[PRICE_COLUMN], errors="coerce")
+    prices = raw_prices[np.isfinite(raw_prices) & (raw_prices > 0)].reset_index(drop=True)
     n = len(prices)
+    if n < 20:
+        raise ValueError(f"Insufficient observations ({n}) for market regime detection (min 20 required).")
 
     current_price = float(prices.iloc[-1])
-    returns = prices.pct_change().dropna()
+    returns = prices.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
 
     # Rolling 20-session volatility annualized
     window_20_returns = returns.tail(20)
@@ -103,7 +110,7 @@ def detect_market_regime(df: pd.DataFrame) -> MarketRegimeReceipt:
         regime_label = "High-Vol Panic / Crisis (Risk-Off)"
 
     # Continuous sentiment score in [-1.0, +1.0]
-    trend_dist = (current_price - sma_50) / sma_50
+    trend_dist = (current_price - sma_50) / sma_50 if sma_50 > 1e-12 else 0.0
     bounded_trend = math.tanh(trend_dist * 5.0)  # scale in [-1, +1]
 
     if vol_regime == "HIGH_VOL" and trend_regime == "BEARISH":
