@@ -5,30 +5,26 @@ and audit commands modular while maintaining 100% re-export compatibility in src
 """
 
 import argparse
-from datetime import datetime, timedelta
 from pathlib import Path
 import sys
-from typing import Optional
 
 import pandas as pd
 
 from src.analytics.probability import calculate_directional_probability
 from src.config import INITIAL_TICKERS, SUPPORTED_EXCHANGES
 from src.data.db import (
-    get_connection,
     get_observations,
     get_stocks_with_observation_stats,
     init_db,
-    prune_raw_payloads,
-    vacuum_database,
 )
 from src.data.pipeline import DataPipeline
+from src.data.session_status import get_exchange_calendar
 from src.security.validators import (
-    SUPPORTED_MODEL_FAMILIES,
     assert_safe_model_path,
     sanitize_path_component,
     validate_exchange,
     validate_model_family,
+    validate_model_filepath,
     validate_session_date,
     validate_ticker,
 )
@@ -39,14 +35,16 @@ def sync_command(args: argparse.Namespace) -> None:
     pipeline = DataPipeline()
 
     if args.all:
+        start_date = validate_session_date(args.start)
+        end_date = validate_session_date(args.end)
         for exchange, tickers in INITIAL_TICKERS.items():
             for ticker in tickers:
                 print(f"Syncing default ticker {ticker} ({exchange})...")
                 res = pipeline.sync_stock(
                     ticker=ticker,
                     exchange=exchange,
-                    start_date=args.start,
-                    end_date=args.end,
+                    start_date=start_date,
+                    end_date=end_date,
                 )
                 print(
                     f"  -> {ticker}: Synced {res['sessions_synced']} sessions. "
@@ -310,12 +308,9 @@ def train_all_horizons_command(args: argparse.Namespace) -> None:
 
 def predict_command(args: argparse.Namespace) -> None:
     """Generate and record a live forecast prediction into SQLite."""
-    import exchange_calendars as xcals
     from src.data.db import get_observations
     from src.evaluation.tracker import PredictionTracker
     from src.features.builder import build_feature_matrix
-    from src.models.base_model import BaseForecaster
-    from src.models.baseline import PersistenceBaselineModel
     from src.models.linear_model import LinearRegressionForecaster
     from src.models.multi_horizon import MultiHorizonForecaster
 
@@ -327,14 +322,18 @@ def predict_command(args: argparse.Namespace) -> None:
 
     exchange = validate_exchange(args.exchange) if args.exchange else df["exchange"].iloc[0]
     horizon = int(args.horizon)
+    if horizon < 1:
+        raise ValueError(f"Forecast horizon must be >= 1 session, got {horizon}")
     tracker = PredictionTracker()
 
     latest_obs = df.iloc[-1]
     origin_session = str(latest_obs["session_date"])
     origin_price = float(latest_obs["adj_close"])
+    if origin_price <= 0:
+        raise ValueError(f"Invalid non-positive origin price ({origin_price}) for {ticker}.")
 
-    # Resolve target session date using exchange calendar
-    cal = xcals.get_calendar(exchange)
+    # Resolve target session date using cached exchange calendar
+    cal = get_exchange_calendar(exchange)
     origin_ts = pd.Timestamp(origin_session)
     sessions_ahead = cal.sessions_in_range(origin_ts, origin_ts + pd.Timedelta(days=horizon * 7))
     try:
@@ -349,6 +348,8 @@ def predict_command(args: argparse.Namespace) -> None:
     multi_dir = models_dir / f"multi_horizon_{safe_ticker}"
     linear_file = models_dir / f"linear_{safe_ticker}.joblib"
 
+    forecaster = None
+    latest_features = None
     lower_bound = None
     upper_bound = None
     confidence_level = 0.80
@@ -420,7 +421,7 @@ def predict_command(args: argparse.Namespace) -> None:
     if record.get("lower_bound") is not None and record.get("upper_bound") is not None:
         print(f"  80% Confidence Band:    [{record['lower_bound']:.4f} – {record['upper_bound']:.4f}] {record['currency']}")
     exp_ret_pct = ((pred_price - origin_price) / origin_price) * 100.0
-    res_std = getattr(forecaster, "residual_std_", 0.02)
+    res_std = getattr(forecaster, "residual_std_", 0.02) if forecaster is not None else 0.02
     win_prob, conviction_label = calculate_directional_probability(
         expected_return=exp_ret_pct / 100.0,
         residual_std=res_std if res_std > 0 else 0.02,
@@ -430,7 +431,12 @@ def predict_command(args: argparse.Namespace) -> None:
     print(f"  Model:                  {record['model_name']} (v{record['model_version']})")
     print(f"  Status:                 {record['status']}")
 
-    if getattr(args, "explain", False) and hasattr(forecaster, "explain_forecast"):
+    if (
+        getattr(args, "explain", False)
+        and forecaster is not None
+        and latest_features is not None
+        and hasattr(forecaster, "explain_forecast")
+    ):
         try:
             attributions = forecaster.explain_forecast(latest_features)
             if attributions:
@@ -502,7 +508,7 @@ def list_predictions_command(args: argparse.Namespace) -> None:
     if getattr(args, "export", None):
         from src.security.audit import generate_audit_manifest
 
-        export_path = Path(args.export)
+        export_path = validate_model_filepath(args.export)
         export_path.parent.mkdir(parents=True, exist_ok=True)
         if export_path.suffix.lower() == ".json":
             df.to_json(export_path, orient="records", indent=2)

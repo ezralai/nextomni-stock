@@ -154,6 +154,9 @@ def validate_model_filepath(
     base_dir: Optional[Union[str, Path]] = None,
 ) -> Path:
     """Validate a model artifact filepath against explicit path-traversal segments and optional base_dir."""
+    raw_str = str(filepath)
+    if not raw_str.strip() or "\x00" in raw_str:
+        raise SecurityValidationError("Invalid filepath: empty path or null byte detected.")
     raw_path = Path(filepath)
     if ".." in raw_path.parts:
         raise SecurityValidationError(
@@ -275,27 +278,34 @@ def validate_ohlc_integrity(
         raise SecurityValidationError(f"Missing required OHLC columns: {sorted(list(missing))}")
 
     eps = 1e-5
+    o = pd.to_numeric(df["open"], errors="coerce")
+    h = pd.to_numeric(df["high"], errors="coerce")
+    l = pd.to_numeric(df["low"], errors="coerce")
+    c = pd.to_numeric(df["close"], errors="coerce")
+
     valid_mask = (
-        np.isfinite(df["open"])
-        & np.isfinite(df["high"])
-        & np.isfinite(df["low"])
-        & np.isfinite(df["close"])
-        & (df["open"] > 0)
-        & (df["high"] > 0)
-        & (df["low"] > 0)
-        & (df["close"] > 0)
-        & (df["high"] >= df["low"])
-        & (df["high"] >= df["open"] * (1.0 - eps))
-        & (df["high"] >= df["close"] * (1.0 - eps))
-        & (df["low"] <= df["open"] * (1.0 + eps))
-        & (df["low"] <= df["close"] * (1.0 + eps))
+        np.isfinite(o)
+        & np.isfinite(h)
+        & np.isfinite(l)
+        & np.isfinite(c)
+        & (o > 0)
+        & (h > 0)
+        & (l > 0)
+        & (c > 0)
+        & (h >= l)
+        & (h >= o * (1.0 - eps))
+        & (h >= c * (1.0 - eps))
+        & (l <= o * (1.0 + eps))
+        & (l <= c * (1.0 + eps))
     )
 
     if "volume" in df.columns:
-        valid_mask &= np.isfinite(df["volume"]) & (df["volume"] >= 0)
+        v = pd.to_numeric(df["volume"], errors="coerce")
+        valid_mask &= np.isfinite(v) & (v >= 0)
 
     if "adj_close" in df.columns:
-        valid_mask &= np.isfinite(df["adj_close"]) & (df["adj_close"] > 0)
+        ac = pd.to_numeric(df["adj_close"], errors="coerce")
+        valid_mask &= np.isfinite(ac) & (ac > 0)
 
     invalid_count = int((~valid_mask).sum())
     if invalid_count > 0 and not drop_invalid:
