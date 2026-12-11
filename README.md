@@ -67,7 +67,7 @@ $$\hat{P}_{t+k} = P_t \times (1 + \hat{r}_{t+k})$$
 - Feature standardization (`StandardScaler`) is fit **strictly on training folds** inside each expanding window step to eliminate data leakage.
 
 ### 4. Transparent Persistence Benchmark
-Every machine learning model is benchmarked against the standard financial random-walk persistence baseline:
+Every machine learning models is benchmarked against the standard financial random-walk persistence baseline:
 $$\hat{P}_{t+k} = P_t$$
 A model is only declared viable if it out-predicts persistence in out-of-sample walk-forward testing.
 
