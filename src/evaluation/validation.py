@@ -25,8 +25,12 @@ class WalkForwardValidator:
         min_train_sessions: int = 120,
         step_size: int = 1,
     ):
-        self.min_train_sessions = min_train_sessions
-        self.step_size = step_size
+        if int(min_train_sessions) < 10:
+            raise ValueError(f"min_train_sessions must be >= 10, got {min_train_sessions}")
+        if int(step_size) < 1:
+            raise ValueError(f"step_size must be >= 1, got {step_size}")
+        self.min_train_sessions = int(min_train_sessions)
+        self.step_size = int(step_size)
 
     def evaluate(
         self,
@@ -44,6 +48,9 @@ class WalkForwardValidator:
         Returns:
             Dict[str, Any]: Comprehensive out-of-sample comparison report.
         """
+        if int(horizon_sessions) < 1:
+            raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
+
         # 1. Build features and align target
         feature_df, feat_cols = build_feature_matrix(
             df, include_target=True, horizon_sessions=horizon_sessions
@@ -72,35 +79,38 @@ class WalkForwardValidator:
         baseline_predictions = []
 
         total_sessions = len(valid_df)
+        X_all = valid_df[feat_cols]
+        y_all = valid_df["target_price"].to_numpy(dtype=float)
+        p_all = valid_df[PRICE_COLUMN].to_numpy(dtype=float)
+        session_dates = valid_df["session_date"].astype(str).tolist()
+        target_session_dates = valid_df["target_session_date"].astype(str).tolist()
 
         # Purged expanding window walk-forward loop
         for t in range(first_test_idx, total_sessions, self.step_size):
             train_end = t - purge_gap
-            train_partition = valid_df.iloc[:train_end]
-            test_row = valid_df.iloc[t]
 
             # Train linear model strictly on observations whose targets are known <= t
             forecaster = LinearRegressionForecaster(alpha=alpha)
             forecaster.fit(
-                X=train_partition[feat_cols],
-                y_target_price=train_partition["target_price"],
-                p_origin=train_partition[PRICE_COLUMN],
+                X=X_all.iloc[:train_end],
+                y_target_price=y_all[:train_end],
+                p_origin=p_all[:train_end],
             )
 
             # Predict for test row
-            p_orig = float(test_row[PRICE_COLUMN])
-            p_actual_target = float(test_row["target_price"])
+            p_orig = float(p_all[t])
+            p_actual_target = float(y_all[t])
             p_model_pred = float(
                 forecaster.predict(
-                    X=test_row[feat_cols].to_frame().T,
+                    X=X_all.iloc[t : t + 1],
                     p_origin=p_orig,
                 )[0]
             )
             # Baseline benchmark: P_{t+k} = P_t
             p_baseline_pred = p_orig
 
-            origins.append(str(test_row["session_date"]))
-            target_dates.append(str(test_row["target_session_date"]))
+            origins.append(session_dates[t])
+            target_dates.append(target_session_dates[t])
             actual_origins.append(p_orig)
             actual_targets.append(p_actual_target)
             model_predictions.append(p_model_pred)
@@ -156,8 +166,8 @@ class WalkForwardValidator:
         )
 
         return {
-            "ticker": str(df["ticker"].iloc[0]),
-            "exchange": str(df["exchange"].iloc[0]),
+            "ticker": str(df["ticker"].iloc[0]) if "ticker" in df.columns else "UNKNOWN",
+            "exchange": str(df["exchange"].iloc[0]) if "exchange" in df.columns else "UNKNOWN",
             "horizon_sessions": horizon_sessions,
             "purge_gap": purge_gap,
             "step_size": self.step_size,

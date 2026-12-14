@@ -17,6 +17,13 @@ from src.security.validators import (
 )
 
 
+def _get_observations_compat(ticker: str):
+    """Resolve get_observations honoring legacy monkeypatches on src.cli.get_observations."""
+    cli_mod = sys.modules.get("src.cli")
+    fn = getattr(cli_mod, "get_observations", get_observations) if cli_mod is not None else get_observations
+    return fn(ticker)
+
+
 def _normalize_horizon_type(raw_horizon: Optional[int]) -> Optional[str]:
     """Map an integer session horizon to the canonical SQLite horizon_type label."""
     if raw_horizon is None:
@@ -158,7 +165,7 @@ def backtest_command(args: argparse.Namespace) -> None:
         raise ValueError(f"Forecast horizon must be >= 1 session, got {horizon}")
     fee_bps = float(args.fee_bps)
 
-    df = get_observations(ticker)
+    df = _get_observations_compat(ticker)
     if df.empty:
         print(f"Error: No observations found for {ticker}. Run 'sync' first.")
         sys.exit(1)

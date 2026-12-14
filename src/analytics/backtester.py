@@ -122,6 +122,48 @@ def calculate_max_drawdown(equity: Union[np.ndarray, pd.Series, List[float]]) ->
     return float(np.max(drawdowns) * 100.0)
 
 
+def _clone_forecaster(forecaster: BaseForecaster, purge_gap: int) -> BaseForecaster:
+    """Create a fresh unfitted clone preserving configured hyperparameters and purge_gap."""
+    if isinstance(forecaster, LinearRegressionForecaster):
+        return LinearRegressionForecaster(
+            alpha=forecaster.alpha,
+            model_version=forecaster.model_version,
+        )
+    if isinstance(forecaster, GradientBoostingForecaster):
+        return GradientBoostingForecaster(
+            max_depth=forecaster.max_depth,
+            min_samples_leaf=forecaster.min_samples_leaf,
+            l2_regularization=forecaster.l2_regularization,
+            max_iter=forecaster.max_iter,
+            random_state=forecaster.random_state,
+            model_version=forecaster.model_version,
+        )
+    if isinstance(forecaster, StackingForecaster):
+        return StackingForecaster(
+            linear_forecaster=_clone_forecaster(forecaster.linear_model, purge_gap),
+            gb_forecaster=_clone_forecaster(forecaster.gb_model, purge_gap),
+            n_splits=forecaster.n_splits,
+            purge_gap=max(purge_gap, getattr(forecaster, "purge_gap", 0)),
+            model_version=forecaster.model_version,
+        )
+    if isinstance(forecaster, ConvexEnsembleForecaster):
+        return ConvexEnsembleForecaster(
+            linear_forecaster=_clone_forecaster(forecaster.linear_model, purge_gap),
+            gb_forecaster=_clone_forecaster(forecaster.gb_model, purge_gap),
+            n_splits=forecaster.n_splits,
+            purge_gap=max(purge_gap, getattr(forecaster, "purge_gap", 0)),
+            model_version=forecaster.model_version,
+        )
+    if isinstance(forecaster, RegimeAdaptiveForecaster):
+        return RegimeAdaptiveForecaster(
+            linear_forecaster=_clone_forecaster(forecaster.linear_model, purge_gap),
+            gb_forecaster=_clone_forecaster(forecaster.gb_model, purge_gap),
+            regime_weights=forecaster.regime_weights,
+            model_version=forecaster.model_version,
+        )
+    return forecaster.__class__()
+
+
 def run_forecast_backtest(
     df: pd.DataFrame,
     forecaster: Optional[BaseForecaster] = None,
@@ -164,6 +206,14 @@ def run_forecast_backtest(
     valid_sizing = {"fixed", "vol_target", "half_kelly"}
     if sizing_mode not in valid_sizing:
         raise ValueError(f"Invalid sizing_mode '{sizing_mode}'. Must be one of {sorted(list(valid_sizing))}")
+    if int(horizon_sessions) < 1:
+        raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
+    if float(fee_bps) < 0.0:
+        raise ValueError(f"fee_bps must be >= 0, got {fee_bps}")
+    if float(target_annual_vol) <= 0.0:
+        raise ValueError(f"target_annual_vol must be > 0, got {target_annual_vol}")
+    if float(max_leverage) <= 0.0:
+        raise ValueError(f"max_leverage must be > 0, got {max_leverage}")
     valid_family = validate_model_family(model_family) if forecaster is None else model_family
     data = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
     n_total = len(data)
@@ -223,8 +273,8 @@ def run_forecast_backtest(
             else:
                 model = ConvexEnsembleForecaster(purge_gap=purge_gap)
         else:
-            # Re-instantiate identical model family
-            model = forecaster.__class__()
+            # Re-instantiate identical model family preserving configured hyperparameters & purge_gap
+            model = _clone_forecaster(forecaster, purge_gap=purge_gap)
 
         model.fit(X_tr, y_tr, p_tr, fit_quantiles=False)
 
