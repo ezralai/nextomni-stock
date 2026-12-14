@@ -155,16 +155,16 @@ def init_db(db_path: Optional[Path] = None) -> None:
                 );
                 """
             )
-            for col in ["lower_bound", "upper_bound", "confidence_level"]:
+            for ddl in (
+                "ALTER TABLE predictions ADD COLUMN lower_bound REAL;",
+                "ALTER TABLE predictions ADD COLUMN upper_bound REAL;",
+                "ALTER TABLE predictions ADD COLUMN confidence_level REAL;",
+                "ALTER TABLE predictions ADD COLUMN audit_hash TEXT;",
+            ):
                 try:
-                    conn.execute(f"ALTER TABLE predictions ADD COLUMN {col} REAL;")
+                    conn.execute(ddl)
                 except sqlite3.OperationalError:
                     pass
-
-            try:
-                conn.execute("ALTER TABLE predictions ADD COLUMN audit_hash TEXT;")
-            except sqlite3.OperationalError:
-                pass
 
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_pred_status_target ON predictions(status, target_session_date);"

@@ -37,7 +37,7 @@ from src.models.gb_model import GradientBoostingForecaster
 from src.models.linear_model import LinearRegressionForecaster
 from src.models.stacking import StackingForecaster
 from src.security.audit import sign_model_artifact, verify_model_artifact
-from src.security.validators import validate_model_family
+from src.security.validators import validate_model_family, validate_ticker
 
 
 
@@ -200,8 +200,11 @@ class MultiHorizonForecaster:
         if not self.is_fitted:
             raise RuntimeError("MultiHorizonForecaster must be fitted before predict_all_horizons.")
 
+        ticker = validate_ticker(ticker)
         if exchange not in SUPPORTED_EXCHANGES:
             raise ValueError(f"Unsupported exchange '{exchange}'")
+        if not math.isfinite(confidence_level) or not (0.0 < float(confidence_level) < 1.0):
+            raise ValueError(f"confidence_level must be strictly between 0 and 1, got {confidence_level}")
 
         cfg = SUPPORTED_EXCHANGES[exchange]
         cal = get_exchange_calendar(exchange)
@@ -212,24 +215,36 @@ class MultiHorizonForecaster:
             include_target=False,
             include_microstructure=self.include_microstructure,
         )
+        if feature_df.empty:
+            raise ValueError("Cannot generate forecasts from an empty feature matrix.")
+
         latest_row = feature_df.iloc[-1]
         latest_features = latest_row[feat_cols].to_frame().T
 
         origin_session = str(latest_row["session_date"])
         origin_price = float(latest_row[PRICE_COLUMN])
+        if not math.isfinite(origin_price) or origin_price <= 0.0:
+            raise ValueError(f"Invalid non-positive origin price ({origin_price}) for {ticker}.")
         origin_ts = pd.Timestamp(origin_session)
+
+        # Resolve future trading sessions once for the maximum horizon
+        max_h = max(self.horizons_map.values())
+        sessions_ahead = cal.sessions_in_range(
+            origin_ts, origin_ts + pd.Timedelta(days=max_h * 7)
+        )
+        sessions_list = list(sessions_ahead)
+        try:
+            origin_idx = sessions_list.index(origin_ts)
+        except ValueError:
+            origin_idx = -1
 
         forecasts = {}
 
         for h_key, h_sessions in self.horizons_map.items():
-            # Resolve target trading session date
-            sessions_ahead = cal.sessions_in_range(
-                origin_ts, origin_ts + pd.Timedelta(days=h_sessions * 7)
-            )
-            try:
-                idx = list(sessions_ahead).index(origin_ts)
-                target_ts = sessions_ahead[idx + h_sessions]
-            except Exception:
+            # Resolve target trading session date from precomputed session list
+            if origin_idx >= 0 and (origin_idx + h_sessions) < len(sessions_list):
+                target_ts = sessions_list[origin_idx + h_sessions]
+            else:
                 target_ts = origin_ts + pd.Timedelta(days=h_sessions)
 
             target_date_str = target_ts.strftime("%Y-%m-%d")
