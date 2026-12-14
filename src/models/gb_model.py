@@ -76,29 +76,55 @@ class GradientBoostingForecaster(BaseForecaster):
     def model_name(self) -> str:
         return "HistGradientBoosting"
 
+    def _prepare_features(
+        self,
+        X: Union[np.ndarray, pd.DataFrame],
+        is_fit: bool = False,
+    ) -> np.ndarray:
+        """Convert DataFrame or ndarray to a finite 2D float matrix matching feature_names."""
+        if isinstance(X, pd.DataFrame):
+            if is_fit:
+                self.feature_names = list(X.columns)
+                arr = X.to_numpy(dtype=float)
+            else:
+                arr = X[self.feature_names].to_numpy(dtype=float)
+        else:
+            arr = np.asarray(X, dtype=float)
+            if arr.ndim == 1:
+                arr = arr.reshape(1, -1)
+            if is_fit:
+                self.feature_names = [f"f{i}" for i in range(arr.shape[1])]
+        return np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+
     def fit(
         self,
-        X: pd.DataFrame,
-        y_target_price: pd.Series,
-        p_origin: pd.Series,
+        X: Union[np.ndarray, pd.DataFrame],
+        y_target_price: Union[np.ndarray, pd.Series],
+        p_origin: Union[float, np.ndarray, pd.Series],
         fit_quantiles: bool = True,
         **kwargs: Any,
     ) -> "GradientBoostingForecaster":
         """Fit StandardScaler, point regressor, and optionally empirical quantile trees on training data."""
-        self.feature_names = list(X.columns)
+        X_arr = self._prepare_features(X, is_fit=True)
 
         # Target variable: fractional percentage return
         y_t = np.asarray(y_target_price, dtype=float)
         p_o = np.asarray(p_origin, dtype=float)
         y_return = (y_t - p_o) / np.maximum(p_o, 1e-6)
+        valid_mask = np.isfinite(y_return)
+        if not np.any(valid_mask):
+            raise ValueError("Cannot fit GradientBoostingForecaster: no finite target returns.")
+        X_arr = X_arr[valid_mask]
+        y_return = y_return[valid_mask]
 
         # 1. Fit scaler strictly on training features (ZERO DATA LEAKAGE)
-        X_scaled = self.scaler.fit_transform(X)
+        X_scaled = self.scaler.fit_transform(X_arr)
 
         # 2. Fit tree ensemble point predictor
         self.model.fit(X_scaled, y_return)
         residuals = y_return - self.model.predict(X_scaled)
-        self.residual_std_ = max(float(np.std(residuals)), 1e-4) if len(residuals) > 1 else 0.015
+        finite_res = residuals[np.isfinite(residuals)]
+        self.residual_std_ = max(float(np.std(finite_res)), 1e-4) if len(finite_res) > 1 else 0.015
 
         # 3. Fit non-parametric quantile regressors (10th and 90th percentiles for 80% CI)
         if fit_quantiles:
@@ -118,7 +144,7 @@ class GradientBoostingForecaster(BaseForecaster):
 
     def predict(
         self,
-        X: pd.DataFrame,
+        X: Union[np.ndarray, pd.DataFrame],
         p_origin: Union[pd.Series, np.ndarray, float],
     ) -> np.ndarray:
         """Generate predicted prices P_{t+k} = P_t * (1 + r_pred)."""
@@ -126,7 +152,7 @@ class GradientBoostingForecaster(BaseForecaster):
             raise RuntimeError("Model must be fitted before calling predict.")
 
         # Transform using training scaler (NO DATA LEAKAGE)
-        X_scaled = self.scaler.transform(X[self.feature_names])
+        X_scaled = self.scaler.transform(self._prepare_features(X, is_fit=False))
 
         # Predict future return
         pred_return = self.model.predict(X_scaled)
@@ -137,7 +163,7 @@ class GradientBoostingForecaster(BaseForecaster):
 
     def predict_interval(
         self,
-        X: pd.DataFrame,
+        X: Union[np.ndarray, pd.DataFrame],
         p_origin: Union[pd.Series, np.ndarray, float],
         confidence_level: float = 0.80,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -152,7 +178,7 @@ class GradientBoostingForecaster(BaseForecaster):
         if not (0.0 < confidence_level < 1.0):
             raise ValueError(f"confidence_level must be strictly in (0, 1), got {confidence_level}")
 
-        X_scaled = self.scaler.transform(X[self.feature_names])
+        X_scaled = self.scaler.transform(self._prepare_features(X, is_fit=False))
         pred_return = self.model.predict(X_scaled)
         p_orig = np.asarray(p_origin, dtype=float)
         pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
@@ -205,14 +231,7 @@ class GradientBoostingForecaster(BaseForecaster):
         if not self._fitted:
             raise RuntimeError("Model must be fitted before calling explain_forecast.")
 
-        if isinstance(X, pd.DataFrame):
-            x_mat = X[self.feature_names].iloc[-1:]
-        else:
-            x_arr = np.asarray(X)
-            if x_arr.ndim == 1:
-                x_arr = x_arr.reshape(1, -1)
-            x_mat = x_arr[-1:]
-
+        x_mat = self._prepare_features(X, is_fit=False)[-1:]
         x_scaled = self.scaler.transform(x_mat)
         pred_return = float(self.model.predict(x_scaled)[0])
 
@@ -220,12 +239,13 @@ class GradientBoostingForecaster(BaseForecaster):
         base_return = float(self.model.predict(zero_baseline)[0])
         excess_return = pred_return - base_return
 
-        deltas = []
-        for i in range(len(self.feature_names)):
-            perturbed = np.zeros_like(x_scaled)
-            perturbed[0, i] = x_scaled[0, i]
-            delta_i = float(self.model.predict(perturbed)[0]) - base_return
-            deltas.append(delta_i)
+        # Vectorized single-feature perturbations in one batched predict() call
+        n_features = len(self.feature_names)
+        if n_features > 0:
+            perturbed_batch = np.diag(x_scaled[0])
+            deltas = (self.model.predict(perturbed_batch) - base_return).tolist()
+        else:
+            deltas = []
 
         sum_deltas = sum(deltas)
         contributions: Dict[str, float] = {

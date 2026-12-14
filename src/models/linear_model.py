@@ -35,11 +35,31 @@ class LinearRegressionForecaster(BaseForecaster):
     def model_name(self) -> str:
         return "LinearRegression_Ridge"
 
+    def _prepare_features(
+        self,
+        X: Union[np.ndarray, pd.DataFrame],
+        is_fit: bool = False,
+    ) -> np.ndarray:
+        """Convert DataFrame or ndarray to a finite 2D float matrix matching feature_names."""
+        if isinstance(X, pd.DataFrame):
+            if is_fit:
+                self.feature_names = list(X.columns)
+                arr = X.to_numpy(dtype=float)
+            else:
+                arr = X[self.feature_names].to_numpy(dtype=float)
+        else:
+            arr = np.asarray(X, dtype=float)
+            if arr.ndim == 1:
+                arr = arr.reshape(1, -1)
+            if is_fit:
+                self.feature_names = [f"f{i}" for i in range(arr.shape[1])]
+        return np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+
     def fit(
         self,
-        X: pd.DataFrame,
-        y_target_price: pd.Series,
-        p_origin: pd.Series,
+        X: Union[np.ndarray, pd.DataFrame],
+        y_target_price: Union[np.ndarray, pd.Series],
+        p_origin: Union[float, np.ndarray, pd.Series],
         **kwargs: Any,
     ) -> "LinearRegressionForecaster":
         """Fit the StandardScaler and Ridge regression strictly on training data.
@@ -49,26 +69,32 @@ class LinearRegressionForecaster(BaseForecaster):
             y_target_price: Actual observed future price P_{t+k}.
             p_origin: Origin price P_t.
         """
-        self.feature_names = list(X.columns)
+        X_arr = self._prepare_features(X, is_fit=True)
 
         # Target variable: fractional return from t to t+k
         y_t = np.asarray(y_target_price, dtype=float)
         p_o = np.asarray(p_origin, dtype=float)
         y_return = (y_t - p_o) / np.maximum(p_o, 1e-6)
+        valid_mask = np.isfinite(y_return)
+        if not np.any(valid_mask):
+            raise ValueError("Cannot fit LinearRegressionForecaster: no finite target returns.")
+        X_arr = X_arr[valid_mask]
+        y_return = y_return[valid_mask]
 
         # 1. Fit scaler strictly on training features
-        X_scaled = self.scaler.fit_transform(X)
+        X_scaled = self.scaler.fit_transform(X_arr)
 
         # 2. Fit Ridge regression on scaled features and target return
         self.model.fit(X_scaled, y_return)
         residuals = y_return - self.model.predict(X_scaled)
-        self.residual_std_ = max(float(np.std(residuals)), 1e-4) if len(residuals) > 1 else 0.015
+        finite_res = residuals[np.isfinite(residuals)]
+        self.residual_std_ = max(float(np.std(finite_res)), 1e-4) if len(finite_res) > 1 else 0.015
         self._fitted = True
         return self
 
     def predict(
         self,
-        X: pd.DataFrame,
+        X: Union[np.ndarray, pd.DataFrame],
         p_origin: Union[pd.Series, np.ndarray, float],
     ) -> np.ndarray:
         """Generate out-of-sample predicted prices P_{t+k}.
@@ -79,7 +105,7 @@ class LinearRegressionForecaster(BaseForecaster):
             raise RuntimeError("Model must be fitted before calling predict.")
 
         # Transform using training scaler (NO DATA LEAKAGE)
-        X_scaled = self.scaler.transform(X[self.feature_names])
+        X_scaled = self.scaler.transform(self._prepare_features(X, is_fit=False))
 
         # Predict future fractional return r_pred
         pred_return = self.model.predict(X_scaled)
@@ -91,7 +117,7 @@ class LinearRegressionForecaster(BaseForecaster):
 
     def predict_interval(
         self,
-        X: pd.DataFrame,
+        X: Union[np.ndarray, pd.DataFrame],
         p_origin: Union[pd.Series, np.ndarray, float],
         confidence_level: float = 0.80,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -104,7 +130,7 @@ class LinearRegressionForecaster(BaseForecaster):
         from scipy import stats
         z = float(stats.norm.ppf(0.5 + confidence_level / 2.0))
 
-        X_scaled = self.scaler.transform(X[self.feature_names])
+        X_scaled = self.scaler.transform(self._prepare_features(X, is_fit=False))
         pred_return = self.model.predict(X_scaled)
         p_orig = np.asarray(p_origin, dtype=float)
 
@@ -139,14 +165,7 @@ class LinearRegressionForecaster(BaseForecaster):
         if not self.is_fitted:
             raise RuntimeError("Model must be fitted before calling explain_forecast.")
 
-        if isinstance(X, pd.DataFrame):
-            x_mat = X[self.feature_names].iloc[-1:]
-        else:
-            x_arr = np.asarray(X)
-            if x_arr.ndim == 1:
-                x_arr = x_arr.reshape(1, -1)
-            x_mat = x_arr[-1:]
-
+        x_mat = self._prepare_features(X, is_fit=False)[-1:]
         x_scaled = self.scaler.transform(x_mat)[0]
         coefs = self.model.coef_
         contributions: Dict[str, float] = {
