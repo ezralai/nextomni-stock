@@ -35,6 +35,7 @@ import numpy as np
 from scipy.optimize import minimize
 from scipy.special import gammaln, logsumexp
 from src.security.audit import compute_receipt_hmac
+from contextlib import closing
 
 TICKER_REGEX = re.compile(r"^[A-Za-z0-9._-]{1,20}$")
 
@@ -302,7 +303,7 @@ def persist_ekop_record(receipt: EKOPReceipt, db_path: str = "data/nextomni_stoc
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with sqlite3.connect(str(path)) as conn:
+    with closing(sqlite3.connect(str(path))) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute(
             """

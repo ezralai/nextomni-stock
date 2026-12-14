@@ -27,6 +27,7 @@ from typing import Sequence
 import numpy as np
 from scipy.optimize import brentq
 from src.security.audit import compute_receipt_hmac
+from contextlib import closing
 
 TICKER_REGEX = re.compile(r"^[A-Za-z0-9._-]{1,20}$")
 
@@ -296,7 +297,7 @@ def persist_bdt_lattice_record(
     """Persist Black-Derman-Toy lattice calibration receipt to SQLite with foreign keys enabled."""
     db_file = Path(db_path)
     db_file.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(db_file)) as conn:
+    with closing(sqlite3.connect(str(db_file))) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute(
             """

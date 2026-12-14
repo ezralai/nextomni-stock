@@ -32,6 +32,7 @@ from typing import Optional, Sequence
 import numpy as np
 from scipy import stats
 from src.security.audit import compute_receipt_hmac
+from contextlib import closing
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9\.\_\-]{1,16}$")
 SECRET_SALT = os.environ.get("NEXTOMNI_AUDIT_SALT", "nextomni_fht_audit_salt").encode("utf-8")
@@ -234,7 +235,7 @@ def persist_fht_record(
 ) -> bool:
     """Store FHT spread receipt in SQLite database with audit verification."""
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute(
             """

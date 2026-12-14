@@ -32,6 +32,7 @@ from typing import Any, Dict, Sequence
 import numpy as np
 from scipy.optimize import brentq
 from src.security.audit import compute_receipt_hmac
+from contextlib import closing
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
 INV_SQRT_2 = 1.0 / math.sqrt(2.0)
@@ -286,7 +287,7 @@ def persist_copeland_galai_record(
         ask_price, equilibrium_spread, spread_bps, regime, hmac_signature, timestamp
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute(create_table_sql)
         conn.execute(

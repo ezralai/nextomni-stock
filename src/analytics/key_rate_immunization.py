@@ -26,6 +26,7 @@ from typing import Sequence
 import numpy as np
 from scipy.optimize import minimize
 from src.security.audit import compute_receipt_hmac
+from contextlib import closing
 
 TICKER_REGEX = re.compile(r"^[A-Za-z0-9._-]{1,20}$")
 CANONICAL_KEY_TENORS = np.array([1.0, 2.0, 5.0, 10.0, 30.0], dtype=float)
@@ -318,7 +319,7 @@ def persist_krd_record(
     """Persist Ho (1992) Key-Rate Duration & Fisher-Weil immunization receipt to SQLite."""
     db_file = Path(db_path)
     db_file.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(db_file)) as conn:
+    with closing(sqlite3.connect(str(db_file))) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute(
             """
