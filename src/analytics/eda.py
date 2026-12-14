@@ -5,6 +5,8 @@ and generates interactive Plotly visualizations.
 """
 
 from dataclasses import dataclass
+import html
+import math
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 import numpy as np
@@ -14,6 +16,11 @@ from plotly.subplots import make_subplots
 
 from src.config import PRICE_COLUMN, PROJECT_ROOT
 from src.data.db import get_observations
+from src.security.validators import (
+    assert_safe_model_path,
+    sanitize_path_component,
+    validate_ticker,
+)
 
 
 @dataclass(frozen=True)
@@ -56,14 +63,17 @@ def compute_stock_analytics(df: pd.DataFrame) -> Tuple[pd.DataFrame, StockStatis
 
     # 1. Price Returns
     # Simple daily return: (P_t - P_{t-1}) / P_{t-1}
-    data["daily_return"] = data[PRICE_COLUMN].pct_change()
-    # Log return: ln(P_t / P_{t-1}) (useful for statistical modeling)
-    data["log_return"] = np.log(data[PRICE_COLUMN] / data[PRICE_COLUMN].shift(1))
+    price_series = pd.to_numeric(data[PRICE_COLUMN], errors="coerce").astype(float)
+    data["daily_return"] = price_series.pct_change().replace([np.inf, -np.inf], np.nan)
+    # Log return: ln(P_t / P_{t-1}) (guarded against non-positive prices)
+    prev_price = price_series.shift(1)
+    valid_ratio = (price_series > 0) & (prev_price > 0)
+    data["log_return"] = np.where(valid_ratio, np.log(price_series / prev_price), np.nan)
 
     # 2. Moving Averages
-    data["sma_5"] = data[PRICE_COLUMN].rolling(window=5, min_periods=1).mean()
-    data["sma_20"] = data[PRICE_COLUMN].rolling(window=20, min_periods=1).mean()
-    data["sma_50"] = data[PRICE_COLUMN].rolling(window=50, min_periods=1).mean()
+    data["sma_5"] = price_series.rolling(window=5, min_periods=1).mean()
+    data["sma_20"] = price_series.rolling(window=20, min_periods=1).mean()
+    data["sma_50"] = price_series.rolling(window=50, min_periods=1).mean()
 
     # 3. Rolling Volatility
     # 21 trading sessions (~1 month) rolling standard deviation of daily returns,
@@ -74,14 +84,15 @@ def compute_stock_analytics(df: pd.DataFrame) -> Tuple[pd.DataFrame, StockStatis
 
     # 4. Drawdown Analysis
     # Peak-to-trough decline from the all-time rolling high up to time t
-    data["running_peak"] = data[PRICE_COLUMN].cummax()
-    data["drawdown"] = (data[PRICE_COLUMN] - data["running_peak"]) / data["running_peak"]
+    data["running_peak"] = price_series.cummax()
+    safe_peak = data["running_peak"].replace(0.0, np.nan)
+    data["drawdown"] = ((price_series - safe_peak) / safe_peak).replace([np.inf, -np.inf], np.nan)
 
     # 5. Summary Statistics Calculation
     valid_returns = data["daily_return"].dropna()
     total_sessions = len(data)
-    first_price = float(data[PRICE_COLUMN].iloc[0])
-    last_price = float(data[PRICE_COLUMN].iloc[-1])
+    first_price = float(price_series.iloc[0])
+    last_price = float(price_series.iloc[-1])
 
     # Cumulative return over observed window
     cum_return = (last_price - first_price) / first_price if first_price > 0 else 0.0
@@ -93,14 +104,18 @@ def compute_stock_analytics(df: pd.DataFrame) -> Tuple[pd.DataFrame, StockStatis
         annualized_return = 0.0
 
     # Annualized volatility
-    ann_volatility = float(valid_returns.std() * np.sqrt(252)) if len(valid_returns) > 1 else 0.0
+    raw_ann_vol = float(valid_returns.std() * np.sqrt(252)) if len(valid_returns) > 1 else 0.0
+    ann_volatility = raw_ann_vol if math.isfinite(raw_ann_vol) else 0.0
 
     # Max Drawdown
-    max_drawdown = float(data["drawdown"].min()) if not data["drawdown"].isna().all() else 0.0
+    raw_max_dd = float(data["drawdown"].min()) if not data["drawdown"].isna().all() else 0.0
+    max_drawdown = raw_max_dd if math.isfinite(raw_max_dd) else 0.0
 
-    # Distribution Moments: Skewness & Kurtosis
-    skew = float(valid_returns.skew()) if len(valid_returns) > 2 else 0.0
-    kurt = float(valid_returns.kurtosis()) if len(valid_returns) > 3 else 0.0
+    # Distribution Moments: Skewness & Kurtosis (guard against constant-price NaN)
+    raw_skew = float(valid_returns.skew()) if len(valid_returns) > 2 else 0.0
+    raw_kurt = float(valid_returns.kurtosis()) if len(valid_returns) > 3 else 0.0
+    skew = raw_skew if math.isfinite(raw_skew) else 0.0
+    kurt = raw_kurt if math.isfinite(raw_kurt) else 0.0
 
     stats = StockStatistics(
         ticker=str(data["ticker"].iloc[0]),
@@ -266,24 +281,31 @@ def export_eda_report(
     db_path: Optional[Path] = None,
 ) -> Tuple[StockStatistics, Path]:
     """Execute EDA and export interactive HTML visualization report."""
-    target_dir = output_dir or (PROJECT_ROOT / "reports")
+    clean_ticker = validate_ticker(ticker)
+    target_dir = (output_dir or (PROJECT_ROOT / "reports")).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    df = get_observations(ticker, db_path=db_path)
+    df = get_observations(clean_ticker, db_path=db_path)
     if df.empty:
-        raise ValueError(f"No historical data found for ticker '{ticker}'. Run 'sync' first.")
+        raise ValueError(f"No historical data found for ticker '{clean_ticker}'. Run 'sync' first.")
 
     enhanced_df, stats = compute_stock_analytics(df)
-    figures = generate_eda_figures(enhanced_df, ticker)
+    figures = generate_eda_figures(enhanced_df, clean_ticker)
 
-    report_path = target_dir / f"eda_{ticker.replace('.', '_')}.html"
+    safe_name = sanitize_path_component(clean_ticker)
+    report_path = assert_safe_model_path(target_dir / f"eda_{safe_name}.html", target_dir)
+
+    esc_ticker = html.escape(str(stats.ticker))
+    esc_exchange = html.escape(str(stats.exchange))
+    esc_start = html.escape(str(stats.start_date))
+    esc_end = html.escape(str(stats.end_date))
 
     # Assemble HTML document containing all interactive Plotly figures and statistics
     html_content = f"""<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
-    <title>NextOmni Stock EDA - {stats.ticker} ({stats.exchange})</title>
+    <title>NextOmni Stock EDA - {esc_ticker} ({esc_exchange})</title>
     <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
     <style>
         body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #F8F9FA; color: #212529; margin: 0; padding: 24px; }}
@@ -302,9 +324,9 @@ def export_eda_report(
     <div class="container">
         <div class="header">
             <h1>NextOmni Stock: Exploratory Data Analysis & Statistics</h1>
-            <span class="badge">{stats.ticker}</span>
-            <span class="badge">Exchange: {stats.exchange}</span>
-            <span class="badge">Period: {stats.start_date} to {stats.end_date}</span>
+            <span class="badge">{esc_ticker}</span>
+            <span class="badge">Exchange: {esc_exchange}</span>
+            <span class="badge">Period: {esc_start} to {esc_end}</span>
             <div class="metrics-grid">
                 <div class="metric-card"><div class="metric-label">Total Sessions</div><div class="metric-val">{stats.total_sessions}</div></div>
                 <div class="metric-card"><div class="metric-label">First Price</div><div class="metric-val">{stats.first_price}</div></div>

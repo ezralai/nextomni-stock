@@ -156,7 +156,7 @@ def test_multi_horizon_stacking_integration() -> None:
     assert isinstance(mh.models["5_SESSIONS"], StackingForecaster)
     assert isinstance(mh.models["21_SESSIONS"], StackingForecaster)
 
-    forecasts = mh.predict_all_horizons(df, ticker="TEST_STACK", exchange="XNYS", confidence_level=0.80)
+    forecasts = mh.predict_all_horizons(df, ticker="TEST", exchange="XNYS", confidence_level=0.80)
     assert len(forecasts) == 3
     for h_key, f in forecasts.items():
         assert f["predicted_price"] > 0.0
