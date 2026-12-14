@@ -10,7 +10,7 @@ Implements benchmark proper scoring rules for continuous and quantile density fo
 
 from dataclasses import asdict, dataclass
 import math
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Optional, Union
 import numpy as np
 import pandas as pd
 from scipy import stats

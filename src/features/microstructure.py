@@ -6,7 +6,7 @@ estimator, and Kyle's lambda price impact proxy for multi-asset equity analysis.
 
 from dataclasses import asdict, dataclass
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 import numpy as np
 import pandas as pd
 

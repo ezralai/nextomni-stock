@@ -9,7 +9,6 @@ References:
     John Wiley & Sons, Chapter 5: "Fractionally Differentiated Features".
 """
 
-import hashlib
 import hmac
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone

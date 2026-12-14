@@ -5,7 +5,7 @@ consistent contract for historical series, quotes, and corporate actions.
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Tuple
 import pandas as pd
 
 

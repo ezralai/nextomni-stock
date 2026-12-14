@@ -7,7 +7,7 @@ Implements immutable prediction recording, lifecycle state transitions
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 import numpy as np
 import pandas as pd
 
@@ -15,16 +15,12 @@ from src.config import (
     DATABASE_PATH,
     PRICE_COLUMN,
     STATUS_AWAITING_ACTUAL,
-    STATUS_EVALUATED,
-    STATUS_FAILED,
     STATUS_PENDING,
     SUPPORTED_EXCHANGES,
 )
 from src.data.base_provider import BaseMarketDataProvider
 from src.data.db import (
-    get_connection,
     get_observations,
-    get_predictions,
     get_unresolved_predictions,
     init_db,
     save_observations,

@@ -15,7 +15,7 @@ from src.models.base_model import BaseForecaster
 from src.models.gb_model import GradientBoostingForecaster
 from src.models.linear_model import LinearRegressionForecaster
 from src.security.audit import sign_model_artifact, verify_model_artifact
-from src.security.validators import SecurityValidationError, assert_safe_model_path, validate_model_filepath
+from src.security.validators import SecurityValidationError, validate_model_filepath
 
 
 class ConvexEnsembleForecaster(BaseForecaster):

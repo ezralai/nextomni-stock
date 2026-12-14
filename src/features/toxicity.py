@@ -7,8 +7,7 @@ Implements the canonical Easley, Lopez de Prado & O'Hara (2012) framework:
 """
 
 from dataclasses import asdict, dataclass
-import math
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Tuple, Union
 import numpy as np
 import pandas as pd
 from scipy import stats

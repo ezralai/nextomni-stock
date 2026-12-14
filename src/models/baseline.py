@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 import pandas as pd
 
-from src.config import DATABASE_PATH, PRICE_COLUMN, SUPPORTED_EXCHANGES
+from src.config import PRICE_COLUMN, SUPPORTED_EXCHANGES
 from src.data.db import get_observations
 from src.data.session_status import get_exchange_calendar
 from src.evaluation.metrics import calculate_all_metrics

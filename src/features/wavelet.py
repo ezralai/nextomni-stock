@@ -9,10 +9,9 @@ Implements shift-invariant Maximal Overlap Discrete Wavelet Transform (MODWT):
 """
 
 from dataclasses import asdict, dataclass
-import hashlib
 import hmac
 import math
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Tuple, Union
 import numpy as np
 import pandas as pd
 

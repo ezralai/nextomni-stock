@@ -9,10 +9,9 @@ Direct forecasting trains dedicated estimators f_k(X_t) for each horizon k,
 preventing the compounding errors inherent to recursive auto-regressive steps.
 """
 
-from datetime import datetime
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Union
 import joblib
 import pandas as pd
 
@@ -22,17 +21,15 @@ from src.config import (
     HORIZON_TWENTY_ONE_SESSIONS,
     PRICE_COLUMN,
     SUPPORTED_EXCHANGES,
-    SUPPORTED_HORIZONS,
 )
 from src.analytics.probability import calculate_directional_probability
-from src.data.db import get_observations
 from src.data.session_status import get_exchange_calendar
 from src.evaluation.metrics import (
     calculate_all_metrics,
     calculate_diebold_mariano_test,
     calculate_directional_significance,
 )
-from src.features.builder import FEATURE_COLUMNS, build_feature_matrix
+from src.features.builder import build_feature_matrix
 from src.models.adaptive_ensemble import RegimeAdaptiveForecaster
 from src.models.base_model import BaseForecaster
 from src.models.ensemble import ConvexEnsembleForecaster

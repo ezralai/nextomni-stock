@@ -11,7 +11,7 @@ conditioned on the prevailing volatility-trend regime:
 
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 import joblib
 import numpy as np
 import pandas as pd

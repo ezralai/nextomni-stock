@@ -5,7 +5,6 @@ exchange session state tracking, and clear data latency labeling.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
 import time
 from typing import Dict, List, Optional, Tuple
 

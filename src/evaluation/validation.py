@@ -4,8 +4,7 @@ Implements expanding-window chronological cross-validation with side-by-side
 baseline benchmarking. Strictly prevents future lookahead leakage.
 """
 
-from typing import Any, Dict, List, Optional
-import numpy as np
+from typing import Any, Dict
 import pandas as pd
 
 from src.config import PRICE_COLUMN
@@ -14,8 +13,7 @@ from src.evaluation.metrics import (
     calculate_diebold_mariano_test,
     calculate_directional_significance,
 )
-from src.features.builder import FEATURE_COLUMNS, build_feature_matrix
-from src.models.baseline import PersistenceBaselineModel
+from src.features.builder import build_feature_matrix
 from src.models.linear_model import LinearRegressionForecaster
 
 

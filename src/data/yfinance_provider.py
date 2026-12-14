@@ -5,11 +5,11 @@ Retrieves historical OHLCV, dividends, and stock splits for NYSE and Bursa Malay
 
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Tuple
 import pandas as pd
 import yfinance as yf
 
-from src.config import FEED_DELAYED, FEED_EOD, SUPPORTED_EXCHANGES
+from src.config import FEED_DELAYED, FEED_EOD
 from src.data.base_provider import BaseMarketDataProvider
 from src.security.validators import validate_exchange, validate_session_date, validate_ticker
 

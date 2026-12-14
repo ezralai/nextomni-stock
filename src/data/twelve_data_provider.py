@@ -5,12 +5,11 @@ and seamless fallback to Yahoo Finance when API keys are absent or quotas are re
 """
 
 import os
-import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 import requests
 import pandas as pd
 
-from src.config import FEED_DELAYED, FEED_EOD, FEED_REALTIME, SUPPORTED_EXCHANGES
+from src.config import FEED_REALTIME, SUPPORTED_EXCHANGES
 from src.data.base_provider import BaseMarketDataProvider
 from src.data.rate_limiter import ProviderQuotaTracker, get_quota_tracker
 from src.data.yfinance_provider import YahooFinanceProvider
