@@ -30,10 +30,10 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import numpy as np
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
 ALLOWED_OPTION_TYPES = ("CALL", "PUT")
-HMAC_SECRET = b"black76-futures-options-v170-secret"
 
 
 @dataclass(frozen=True)
@@ -71,11 +71,7 @@ class Black76Receipt:
 
 def generate_hmac_signature(payload_str: str) -> str:
     """Generate SHA256 HMAC for cryptographic receipt sealing."""
-    return hmac.new(
-        HMAC_SECRET,
-        payload_str.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
+    return compute_receipt_hmac("black76_futures_options", payload_str)
 
 
 def verify_hmac_signature(payload_str: str, signature: str) -> bool:

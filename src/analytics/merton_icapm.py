@@ -42,8 +42,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-merton-icapm-v125-secret"
 
 ICAPM_REGIMES = (
     "VOLATILITY_HEDGE_DEFENSE",
@@ -115,7 +115,7 @@ def generate_merton_icapm_audit_digest(
         f"{icapm_hurdle_rate_pct:.4f}|{icapm_alpha_pct:.4f}|{r_squared:.4f}|"
         f"{regime}|{calculated_at}"
     )
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("merton_icapm", payload)
 
 
 def verify_merton_icapm_audit_digest(receipt: MertonICAPMReceipt) -> bool:

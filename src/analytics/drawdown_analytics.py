@@ -27,8 +27,8 @@ import pandas as pd
 
 from src.data.db import get_observations
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-DRAWDOWN_SIGNING_KEY = b"nextomni_drawdown_analytics_secret_key_v1"
 
 
 @dataclass
@@ -69,7 +69,7 @@ class DrawdownAnalyticsReceipt:
             f"{self.burke_ratio:.4f}:{self.pain_index_pct:.4f}:{self.pain_ratio:.4f}:"
             f"{self.max_drawdown_duration_sessions}"
         )
-        return hmac.new(DRAWDOWN_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("drawdown_analytics", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

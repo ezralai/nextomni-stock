@@ -31,8 +31,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-admati-pfleiderer-v112-secret"
 
 CLUSTERING_REGIMES = (
     "CONCENTRATED_LIQUIDITY_CLUSTER",
@@ -80,7 +80,7 @@ def generate_admati_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over Admati-Pfleiderer equilibrium metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{clumping_index:.4f}|{depth_multiplier:.4f}|{lambda_reduction:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("admati_pfleiderer_clustering", payload)
 
 
 def verify_admati_audit_digest(receipt: AdmatiPfleidererReceipt) -> bool:

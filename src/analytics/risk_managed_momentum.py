@@ -22,9 +22,9 @@ from scipy import stats
 
 from src.config import PRICE_COLUMN
 from src.security.validators import validate_ticker
+from src.security.audit import compute_receipt_hmac
 
 
-MOMENTUM_SIGNING_KEY = b"nextomni_risk_managed_momentum_audit_key_v1"
 
 
 @dataclass
@@ -62,7 +62,7 @@ class RiskManagedMomentumReceipt:
             f"{self.raw_momentum_sharpe:.3f}:{self.rmm_sharpe:.3f}:"
             f"{self.raw_momentum_skewness:.3f}:{self.rmm_skewness:.3f}"
         )
-        return hmac.new(MOMENTUM_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("risk_managed_momentum", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt provenance against tamper modification."""

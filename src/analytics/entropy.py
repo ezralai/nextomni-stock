@@ -21,8 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
 from scipy import stats
+from src.security.audit import compute_receipt_hmac
 
-ENTROPY_SIGNING_KEY = b"nextomni_entropy_secret_audit_key_v1"
 
 
 @dataclass
@@ -56,7 +56,7 @@ class MarketEntropyReceipt:
             f"{self.permutation_entropy:.4f}:{self.sample_entropy:.4f}:"
             f"{self.predictability_index_pct:.2f}:{self.entropy_regime}"
         )
-        return hmac.new(ENTROPY_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("entropy", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt provenance against unauthorized record modification."""

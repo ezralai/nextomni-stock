@@ -47,8 +47,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-DHS_SIGNING_KEY = b"nextomni_dhs_overconfidence_secret_v1"
 
 
 @dataclass
@@ -89,9 +89,7 @@ class DHSOverconfidenceReceipt:
             f"{self.reversal_crash_hazard_pct:.4f}:{self.expected_dhs_alpha_pct:.4f}:"
             f"{self.is_attribution_accelerating}:{self.is_contradiction_fragile}:{self.regime}"
         )
-        return hmac.new(
-            DHS_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("dhs_overconfidence", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the DHS receipt."""

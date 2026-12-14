@@ -32,8 +32,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-COVAR_SIGNING_KEY = b"nextomni_covar_systemic_spillover_v1"
 
 
 @dataclass
@@ -80,11 +80,7 @@ class CoVaRSpilloverReceipt:
             f"{self.covar_fragility_impulse:.4f}:{self.expected_covar_alpha_pct:.2f}:"
             f"{int(self.is_critical_spillover_threat)}:{int(self.is_systemic_distress_absorber)}:{int(self.is_elevated_spillover)}:{self.regime}"
         )
-        return hmac.new(
-            COVAR_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("covar_systemic_spillover", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

@@ -31,8 +31,8 @@ import pandas as pd
 from src.analytics.fama_french import construct_synthetic_factor_proxies
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-IVOL_SIGNING_KEY = b"nextomni_idiosyncratic_volatility_secret_key_v1"
 
 
 @dataclass
@@ -73,9 +73,7 @@ class IdiosyncraticVolatilityReceipt:
             f"{self.idiosyncratic_skewness:.4f}:{self.idiosyncratic_kurtosis:.4f}:"
             f"{self.ivol_expected_return_haircut_pct:.4f}:{self.ivol_anomaly_regime}"
         )
-        return hmac.new(
-            IVOL_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("idiosyncratic_volatility", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity of the idiosyncratic volatility receipt."""

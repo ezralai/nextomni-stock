@@ -35,8 +35,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-HASBROUCK_VAR_SIGNING_KEY = b"nextomni_hasbrouck_var_secret_key_v1"
 
 
 @dataclass
@@ -74,9 +74,7 @@ class HasbrouckReceipt:
             f"{self.transient_impact_bps:.4f}:{self.information_share_rw2_pct:.4f}:"
             f"{self.market_quality_regime}"
         )
-        return hmac.new(
-            HASBROUCK_VAR_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("hasbrouck_var", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the Hasbrouck receipt."""

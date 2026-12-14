@@ -30,8 +30,8 @@ from src.analytics.portfolio import build_aligned_returns_matrix
 from src.analytics.rmt_denoiser import denoise_covariance_matrix
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-BLACK_LITTERMAN_SIGNING_KEY = b"nextomni_black_litterman_secret_key_v1"
 
 
 @dataclass
@@ -80,9 +80,7 @@ class BlackLittermanReceipt:
             f"{self.risk_aversion_delta:.4f}:{self.views_count}:{self.expected_portfolio_return_ann_pct:.4f}:"
             f"{self.expected_portfolio_vol_ann_pct:.4f}:{self.sharpe_ratio:.4f}:{self.is_rmt_denoised}"
         )
-        return hmac.new(
-            BLACK_LITTERMAN_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("black_litterman", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity of the Black-Litterman optimization receipt."""

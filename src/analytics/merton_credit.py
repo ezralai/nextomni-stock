@@ -37,8 +37,8 @@ from scipy.stats import norm
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-MERTON_CREDIT_SIGNING_KEY = b"nextomni_merton_credit_secret_key_v1"
 
 
 @dataclass
@@ -78,9 +78,7 @@ class MertonCreditReceipt:
             f"{self.default_probability_pct:.4f}:{self.implied_credit_spread_bps:.2f}:"
             f"{self.distress_regime}:{self.horizon_years:.2f}:{self.risk_free_rate_ann:.4f}"
         )
-        return hmac.new(
-            MERTON_CREDIT_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("merton_credit", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the credit receipt."""

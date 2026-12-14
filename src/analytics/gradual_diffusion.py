@@ -47,8 +47,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-HONG_STEIN_SIGNING_KEY = b"nextomni_hong_stein_diffusion_secret_v1"
 
 
 @dataclass
@@ -86,9 +86,7 @@ class GradualDiffusionReceipt:
             f"{self.momentum_crowding_risk_pct:.4f}:{self.expected_hong_stein_alpha_pct:.4f}:"
             f"{self.is_early_underreaction}:{self.is_crowded_overreaction}:{self.regime}"
         )
-        return hmac.new(
-            HONG_STEIN_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("gradual_diffusion", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the diffusion receipt."""

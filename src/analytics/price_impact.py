@@ -27,8 +27,8 @@ from sklearn.linear_model import HuberRegressor
 
 from src.data.db import get_observations
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-PRICE_IMPACT_SIGNING_KEY = b"nextomni_price_impact_audit_secret_key_v1"
 
 
 @dataclass
@@ -66,7 +66,7 @@ class PriceImpactReceipt:
             f"{self.market_depth_millions:.4f}:{self.adverse_selection_regime}:"
             f"{self.sqrt_impact_1pct_adv_bps:.2f}"
         )
-        return hmac.new(PRICE_IMPACT_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("price_impact", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

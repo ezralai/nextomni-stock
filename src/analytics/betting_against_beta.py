@@ -49,8 +49,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-BAB_SIGNING_KEY = b"nextomni_bab_secret_key_v1"
 
 
 @dataclass
@@ -93,9 +93,7 @@ class BABReceipt:
             f"{self.raw_beta:.4f}:{self.shrunk_beta:.4f}:{self.jensen_alpha_pct:.4f}:"
             f"{self.bab_leverage_multiplier:.4f}:{self.is_low_beta_compounder}:{self.regime}"
         )
-        return hmac.new(
-            BAB_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("betting_against_beta", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the BAB receipt."""

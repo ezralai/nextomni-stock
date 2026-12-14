@@ -27,11 +27,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import numpy as np
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
 ALLOWED_OPTION_TYPES = ("CALL", "PUT")
 ALLOWED_EXERCISE_STYLES = ("AMERICAN", "EUROPEAN")
-HMAC_SECRET = b"crr-binomial-options-v150-secret"
 
 
 @dataclass(frozen=True)
@@ -72,11 +72,7 @@ class BinomialOptionReceipt:
 
 def generate_hmac_signature(payload_str: str) -> str:
     """Generate SHA256 HMAC for cryptographic receipt sealing."""
-    return hmac.new(
-        HMAC_SECRET,
-        payload_str.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
+    return compute_receipt_hmac("crr_binomial_options", payload_str)
 
 
 def verify_hmac_signature(payload_str: str, signature: str) -> bool:

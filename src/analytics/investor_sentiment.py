@@ -50,8 +50,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-INVESTOR_SENTIMENT_SIGNING_KEY = b"nextomni_sentiment_secret_key_v1"
 
 
 @dataclass
@@ -89,9 +89,7 @@ class InvestorSentimentReceipt:
             f"{self.net_profit_margin_pct:.2f}:{self.market_cap:.2f}:{self.expected_sentiment_alpha_pct:.4f}:"
             f"{self.is_speculative_bubble}:{self.is_contrarian_bargain}:{self.regime}"
         )
-        return hmac.new(
-            INVESTOR_SENTIMENT_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("investor_sentiment", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the sentiment receipt."""

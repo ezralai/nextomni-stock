@@ -26,9 +26,9 @@ from scipy import stats
 from src.analytics.portfolio import build_aligned_returns_matrix
 from src.data.db import get_all_stocks
 from src.security.validators import validate_exchange, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
 
-FACTOR_SIGNING_KEY = b"nextomni_factor_attribution_audit_key_v1"
 
 
 @dataclass
@@ -64,7 +64,7 @@ class FactorAttributionReceipt:
             f"{self.r_squared:.4f}:{self.adj_r_squared:.4f}:{self.annualized_alpha_pct:.4f}:"
             f"{self.systemic_risk_share_pct:.4f}:{self.specific_risk_share_pct:.4f}"
         )
-        return hmac.new(FACTOR_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("factor_attribution", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt provenance against tamper modification."""

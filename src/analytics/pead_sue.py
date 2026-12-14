@@ -38,8 +38,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-PEAD_SUE_SIGNING_KEY = b"nextomni_pead_sue_secret_v1"
 
 # Bernard & Thomas (1990) Empirical Seasonal Earnings Autocorrelation Coefficients
 PHI_LAG_1 = 0.34
@@ -93,11 +93,7 @@ class PEADSUEReceipt:
             f"{self.expected_pead_alpha_pct:.2f}:{int(self.is_active_positive_drift)}:"
             f"{int(self.is_active_negative_slump)}:{self.regime}"
         )
-        return hmac.new(
-            PEAD_SUE_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("pead_sue", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

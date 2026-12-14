@@ -24,8 +24,8 @@ import pandas as pd
 
 from src.data.db import get_observations
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-MARKOV_SIGNING_KEY = b"nextomni_markov_regime_audit_key_v1"
 
 
 @dataclass
@@ -65,7 +65,7 @@ class MarkovRegimeReceipt:
             f"{self.p00_persistence:.4f}:{self.p11_persistence:.4f}:"
             f"{self.state_0_volatility_ann_pct:.4f}:{self.state_1_volatility_ann_pct:.4f}"
         )
-        return hmac.new(MARKOV_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("markov_regime", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

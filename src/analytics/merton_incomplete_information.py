@@ -35,8 +35,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-merton-incomplete-info-v115-secret"
 
 MERTON_RECOGNITION_REGIMES = (
     "NEGLECTED_FIRM_HIGH_SURCHARGE",
@@ -88,7 +88,7 @@ def generate_merton_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over Merton incomplete information metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{recognition_q:.4f}|{surcharge_pct:.4f}|{total_hurdle:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("merton_incomplete_information", payload)
 
 
 def verify_merton_audit_digest(receipt: MertonIncompleteInfoReceipt) -> bool:

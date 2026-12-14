@@ -28,8 +28,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-noise-valuation-bands-v113-secret"
 
 NOISE_VALUATION_REGIMES = (
     "EXTREME_NOISE_DISLOCATION",
@@ -82,7 +82,7 @@ def generate_noise_valuation_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over noise valuation metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{fundamental_value:.4f}|{noise_deviation_pct:.4f}|{noise_ratio:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("noise_valuation_bands", payload)
 
 
 def verify_noise_valuation_audit_digest(receipt: NoiseValuationReceipt) -> bool:

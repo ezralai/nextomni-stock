@@ -37,8 +37,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-VRP_SIGNING_KEY = b"nextomni_variance_risk_premium_secret_key_v1"
 
 
 @dataclass
@@ -80,9 +80,7 @@ class VarianceRiskPremiumReceipt:
             f"{self.predictive_beta_vrp:.4f}:{self.predicted_forward_return_pct:.4f}:"
             f"{self.vrp_regime}"
         )
-        return hmac.new(
-            VRP_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("variance_risk_premium", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the VRP receipt."""

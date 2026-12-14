@@ -32,8 +32,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-predatory-trading-v118-secret"
 
 PREDATORY_REGIMES = (
     "AGGRESSIVE_PREDATORY_RUN",
@@ -87,7 +87,7 @@ def generate_predatory_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over predatory trading metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{distressed_size_pct:.4f}|{predator_ratio:.4f}|{price_overshoot:.4f}|{liquidity_drain_pct:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("predatory_trading", payload)
 
 
 def verify_predatory_audit_digest(receipt: PredatoryTradingReceipt) -> bool:

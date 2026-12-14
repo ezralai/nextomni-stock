@@ -34,8 +34,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-grossman-stiglitz-v109-secret"
 
 INFORMATIONAL_REGIMES = (
     "INFORMATIONALLY_EFFICIENT_SATURATED",
@@ -87,7 +87,7 @@ def generate_grossman_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over equilibrium metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{lambda_star:.4f}|{informativeness:.4f}|{net_alpha:.6f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("grossman_stiglitz_equilibrium", payload)
 
 
 def verify_grossman_audit_digest(receipt: GrossmanStiglitzReceipt) -> bool:

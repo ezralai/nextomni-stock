@@ -22,8 +22,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
 from scipy import optimize
+from src.security.audit import compute_receipt_hmac
 
-GARCH_SIGNING_KEY = b"nextomni_garch_secret_audit_key_v1"
 
 
 @dataclass
@@ -59,7 +59,7 @@ class GARCHReceipt:
             f"{self.alpha:.6f}:{self.gamma_asymmetry:.6f}:{self.beta:.6f}:"
             f"{self.persistence_phi:.6f}:{self.current_conditional_volatility_ann_pct:.4f}"
         )
-        return hmac.new(GARCH_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("garch", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt provenance against unauthorized record modification."""

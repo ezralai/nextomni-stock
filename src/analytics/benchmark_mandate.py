@@ -40,8 +40,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-BENCHMARK_MANDATE_SIGNING_KEY = b"nextomni_benchmark_mandate_secret_v1"
 
 
 @dataclass
@@ -85,11 +85,7 @@ class BenchmarkMandateReceipt:
             f"{self.institutional_crowding_wedge:.4f}:{self.expected_unconstrained_alpha_pct:.2f}:"
             f"{int(self.is_neglected_low_beta_haven)}:{int(self.is_crowded_high_beta_trap)}:{self.regime}"
         )
-        return hmac.new(
-            BENCHMARK_MANDATE_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("benchmark_mandate", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

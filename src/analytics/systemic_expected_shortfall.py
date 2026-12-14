@@ -40,8 +40,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-SES_SIGNING_KEY = b"nextomni_systemic_expected_shortfall_v1"
 
 
 @dataclass
@@ -87,11 +87,7 @@ class SystemicExpectedShortfallReceipt:
             f"{self.expected_systemic_alpha_pct:.2f}:"
             f"{int(self.is_critical_systemic_threat)}:{int(self.is_defensive_systemic_resilience)}:{int(self.is_elevated_tail_sensitivity)}:{self.regime}"
         )
-        return hmac.new(
-            SES_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("systemic_expected_shortfall", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

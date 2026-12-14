@@ -38,8 +38,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-LIQUIDITY_SPIRAL_SIGNING_KEY = b"nextomni_brunnermeier_pedersen_liquidity_spiral_v1"
 
 
 @dataclass
@@ -85,11 +85,7 @@ class LiquiditySpiralReceipt:
             f"{self.brunnermeier_pedersen_impulse:.4f}:{self.expected_liquidity_alpha_pct:.2f}:"
             f"{int(self.is_fire_sale_spiral_trap)}:{int(self.is_funding_liquidity_safe_haven)}:{self.regime}"
         )
-        return hmac.new(
-            LIQUIDITY_SPIRAL_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("liquidity_spiral", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

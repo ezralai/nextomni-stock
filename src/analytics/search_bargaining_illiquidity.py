@@ -37,8 +37,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-SEARCH_BARGAINING_SIGNING_KEY = b"nextomni_search_bargaining_illiquidity_v1"
 
 
 @dataclass
@@ -86,11 +86,7 @@ class SearchBargainingReceipt:
             f"{self.dgp_illiquidity_impulse:.4f}:{self.expected_search_alpha_pct:.2f}:"
             f"{int(self.is_severe_search_freeze)}:{int(self.is_centralized_high_liquidity)}:{int(self.is_elevated_search_friction)}:{self.regime}"
         )
-        return hmac.new(
-            SEARCH_BARGAINING_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("search_bargaining_illiquidity", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

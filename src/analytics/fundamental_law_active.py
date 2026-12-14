@@ -30,12 +30,12 @@ import re
 import sqlite3
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Optional, Any, Dict, List
 
 import numpy as np
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
-HMAC_SECRET = b"fundamental-law-grinold-kahn-v174-secret"
 
 
 @dataclass(frozen=True)
@@ -63,15 +63,15 @@ class FundamentalLawReceipt:
         return asdict(self)
 
 
-def generate_hmac_signature(payload: str, secret: bytes = HMAC_SECRET) -> str:
+def generate_hmac_signature(payload: str, secret: Optional[bytes] = None) -> str:
     """Generate SHA-256 HMAC signature for cryptographic receipt integrity."""
-    return hmac.new(secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("fundamental_law_active", payload)
 
 
 def verify_hmac_signature(
     payload: str,
     signature: str,
-    secret: bytes = HMAC_SECRET,
+    secret: Optional[bytes] = None,
 ) -> bool:
     """Constant-time verification of HMAC-SHA256 receipt signature."""
     expected = generate_hmac_signature(payload, secret=secret)

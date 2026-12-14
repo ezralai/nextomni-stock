@@ -39,8 +39,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-MARGIN_PRICING_SIGNING_KEY = b"nextomni_margin_asset_pricing_v1"
 
 
 @dataclass
@@ -92,11 +92,7 @@ class MarginAssetPricingReceipt:
             f"{self.expected_margin_alpha_pct:.2f}:"
             f"{int(self.is_margin_constrained_discount)}:{int(self.is_margin_overpricing_trap)}:{int(self.is_bab_alpha_opportunity)}:{self.regime}"
         )
-        return hmac.new(
-            MARGIN_PRICING_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("margin_asset_pricing", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

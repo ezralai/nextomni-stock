@@ -35,8 +35,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-breeden-ccapm-v120-secret"
 
 CCAPM_REGIMES = (
     "HIGH_CONSUMPTION_EXPOSURE",
@@ -91,7 +91,7 @@ def generate_breeden_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over Breeden CCAPM metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{beta_c:.4f}|{ccapm_return:.4f}|{wedge_pct:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("breeden_ccapm", payload)
 
 
 def verify_breeden_audit_digest(receipt: BreedenCCAPMReceipt) -> bool:

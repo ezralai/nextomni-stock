@@ -41,8 +41,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-NOA_BLOAT_SIGNING_KEY = b"nextomni_noa_bloat_secret_v1"
 
 
 @dataclass
@@ -90,11 +90,7 @@ class NOABloatReceipt:
             f"{self.cash_conversion_efficiency:.4f}:{self.expected_noa_alpha_pct:.2f}:"
             f"{int(self.is_lean_cash_fortress)}:{int(self.is_bloated_balance_sheet_trap)}:{self.regime}"
         )
-        return hmac.new(
-            NOA_BLOAT_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("noa_bloat", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

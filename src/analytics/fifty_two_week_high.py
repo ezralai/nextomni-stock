@@ -41,8 +41,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-FIFTY_TWO_WEEK_HIGH_SIGNING_KEY = b"nextomni_fifty_two_week_high_secret_v1"
 
 
 @dataclass
@@ -85,11 +85,7 @@ class FiftyTwoWeekHighReceipt:
             f"{self.expected_anchoring_alpha_pct:.2f}:{int(self.is_52w_high_breakout_leader)}:"
             f"{int(self.is_deep_anchor_overhang_trap)}:{self.regime}"
         )
-        return hmac.new(
-            FIFTY_TWO_WEEK_HIGH_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("fifty_two_week_high", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

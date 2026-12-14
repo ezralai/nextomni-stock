@@ -49,8 +49,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-PIOTROSKI_FSCORE_SIGNING_KEY = b"nextomni_piotroski_fscore_secret_v1"
 
 
 @dataclass
@@ -105,9 +105,7 @@ class PiotroskiFScoreReceipt:
             f"{self.expected_fundamental_alpha_pct:.4f}:"
             f"{self.is_strong_compounder}:{self.is_value_trap}:{self.regime}"
         )
-        return hmac.new(
-            PIOTROSKI_FSCORE_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("piotroski_fscore", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the F-score receipt."""

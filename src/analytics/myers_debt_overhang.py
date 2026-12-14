@@ -36,9 +36,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 import numpy as np
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
-HMAC_SECRET = b"myers-debt-overhang-v140-secret"
 
 # Precompute 64-point Gauss-Hermite quadrature for exact normal expectations
 _GH_NODES, _GH_WEIGHTS = np.polynomial.hermite.hermgauss(64)
@@ -80,11 +80,7 @@ class MyersOverhangReceipt:
 
 def generate_hmac_signature(payload_str: str) -> str:
     """Generate SHA256 HMAC for cryptographic receipt sealing."""
-    return hmac.new(
-        HMAC_SECRET,
-        payload_str.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
+    return compute_receipt_hmac("myers_debt_overhang", payload_str)
 
 
 def verify_hmac_signature(payload_str: str, signature: str) -> bool:

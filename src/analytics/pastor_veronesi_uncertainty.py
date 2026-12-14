@@ -46,8 +46,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-PASTOR_VERONESI_SIGNING_KEY = b"nextomni_pastor_veronesi_uncertainty_v1"
 
 
 @dataclass
@@ -95,11 +95,7 @@ class PastorVeronesiUncertaintyReceipt:
             f"{self.expected_learning_alpha_pct:.2f}:{int(self.is_convex_learning_leader)}:"
             f"{int(self.is_uncertainty_bubble_trap)}:{self.regime}"
         )
-        return hmac.new(
-            PASTOR_VERONESI_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("pastor_veronesi_uncertainty", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

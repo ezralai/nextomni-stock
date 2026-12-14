@@ -57,8 +57,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-BENEISH_MSCORE_SIGNING_KEY = b"nextomni_beneish_mscore_secret_v1"
 
 
 @dataclass
@@ -100,9 +100,7 @@ class BeneishMScoreReceipt:
             f"{self.manipulation_probability_pct:.2f}:{self.expected_forensic_alpha_pct:.4f}:"
             f"{self.is_manipulator_risk}:{self.is_clean_profile}:{self.regime}"
         )
-        return hmac.new(
-            BENEISH_MSCORE_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("beneish_mscore", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the forensic receipt."""

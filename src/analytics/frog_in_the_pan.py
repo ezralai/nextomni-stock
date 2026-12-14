@@ -37,8 +37,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-FROG_IN_THE_PAN_SIGNING_KEY = b"nextomni_frog_in_the_pan_secret_v1"
 
 
 @dataclass
@@ -81,11 +81,7 @@ class FrogInThePanReceipt:
             f"{self.expected_fip_alpha_pct:.2f}:{int(self.is_continuous_frog_winner)}:"
             f"{int(self.is_continuous_frog_loser_trap)}:{self.regime}"
         )
-        return hmac.new(
-            FROG_IN_THE_PAN_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("frog_in_the_pan", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

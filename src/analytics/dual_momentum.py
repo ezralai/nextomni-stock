@@ -49,8 +49,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-DUAL_MOMENTUM_SIGNING_KEY = b"nextomni_dual_momentum_secret_key_v1"
 
 
 @dataclass
@@ -95,9 +95,7 @@ class DualMomentumReceipt:
             f"{self.sharpe_momentum:.4f}:{self.relative_momentum_spread_pct:.4f}:"
             f"{self.is_absolute_trend_positive}:{self.has_momentum_crash_risk}:{self.regime}"
         )
-        return hmac.new(
-            DUAL_MOMENTUM_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("dual_momentum", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the momentum receipt."""

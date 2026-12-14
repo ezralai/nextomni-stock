@@ -33,8 +33,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-variable-rare-disasters-v116-secret"
 
 DISASTER_RESILIENCE_REGIMES = (
     "DISASTER_VULNERABLE_HIGH_PREMIUM",
@@ -90,7 +90,7 @@ def generate_disaster_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over variable rare disaster metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{lambda_val:.4f}|{recovery_f:.4f}|{premium_pct:.4f}|{total_hurdle:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("variable_rare_disasters", payload)
 
 
 def verify_disaster_audit_digest(receipt: RareDisasterReceipt) -> bool:

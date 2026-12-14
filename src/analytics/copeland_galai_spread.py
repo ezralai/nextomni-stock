@@ -31,9 +31,9 @@ from typing import Any, Dict, Sequence
 
 import numpy as np
 from scipy.optimize import brentq
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
-HMAC_SECRET = b"copeland-galai-spread-v188-secret"
 INV_SQRT_2 = 1.0 / math.sqrt(2.0)
 
 
@@ -140,7 +140,7 @@ def _build_hmac_payload(
 
 def sign_copeland_galai_receipt(payload: str) -> str:
     """Compute HMAC-SHA256 hexadecimal signature for Copeland-Galai audit payload."""
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("copeland_galai_spread", payload)
 
 
 def verify_hmac_signature(payload: str, signature: str) -> bool:

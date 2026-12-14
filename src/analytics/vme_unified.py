@@ -36,8 +36,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-VME_UNIFIED_SIGNING_KEY = b"nextomni_vme_unified_secret_v1"
 
 
 @dataclass
@@ -86,11 +86,7 @@ class VMEReceipt:
             f"{int(self.is_twin_engine_compounder)}:{int(self.is_dual_headwind_trap)}:"
             f"{self.expected_vme_alpha_pct:.2f}:{self.regime}"
         )
-        return hmac.new(
-            VME_UNIFIED_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("vme_unified", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

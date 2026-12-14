@@ -40,8 +40,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-INTERMEDIARY_PRICING_SIGNING_KEY = b"nextomni_intermediary_asset_pricing_v1"
 
 
 @dataclass
@@ -87,11 +87,7 @@ class IntermediaryAssetPricingReceipt:
             f"{self.intermediary_pricing_impulse:.4f}:{self.expected_intermediary_alpha_pct:.2f}:"
             f"{int(self.is_high_intermediary_risk_leader)}:{int(self.is_intermediary_distress_safe_haven)}:{self.regime}"
         )
-        return hmac.new(
-            INTERMEDIARY_PRICING_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("intermediary_asset_pricing", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

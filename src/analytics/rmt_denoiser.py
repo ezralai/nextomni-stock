@@ -29,8 +29,8 @@ from scipy.stats import gaussian_kde
 from src.analytics.portfolio import build_aligned_returns_matrix
 from src.analytics.screener import screen_asset_universe
 from src.security.validators import assert_finite_number, validate_exchange, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-RMT_SIGNING_KEY = b"nextomni_rmt_denoiser_secret_key_v1"
 
 
 @dataclass
@@ -70,7 +70,7 @@ class RmtDenoiserReceipt:
             f"{self.num_signal_eigenvalues}:{self.condition_number_raw:.2f}:"
             f"{self.condition_number_denoised:.2f}:{self.method}:{self.is_detrended}"
         )
-        return hmac.new(RMT_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("rmt_denoiser", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

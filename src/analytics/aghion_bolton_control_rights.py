@@ -40,9 +40,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
-HMAC_SECRET = b"aghion-bolton-control-rights-v135-secret"
 
 
 @dataclass(frozen=True)
@@ -76,11 +76,7 @@ class AghionBoltonReceipt:
 
 def generate_hmac_signature(payload_str: str) -> str:
     """Generate SHA256 HMAC for cryptographic receipt sealing."""
-    return hmac.new(
-        HMAC_SECRET,
-        payload_str.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
+    return compute_receipt_hmac("aghion_bolton_control_rights", payload_str)
 
 
 def verify_hmac_signature(payload_str: str, signature: str) -> bool:

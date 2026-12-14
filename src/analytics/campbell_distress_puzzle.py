@@ -45,8 +45,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-CAMPBELL_DISTRESS_SIGNING_KEY = b"nextomni_campbell_distress_puzzle_v1"
 
 
 @dataclass
@@ -95,11 +95,7 @@ class CampbellDistressReceipt:
             f"{self.chs_fragility_impulse:.4f}:{self.expected_distress_alpha_pct:.2f}:"
             f"{int(self.is_distress_anomaly_trap)}:{int(self.is_solvent_financial_fortress)}:{int(self.is_elevated_distress_watch)}:{self.regime}"
         )
-        return hmac.new(
-            CAMPBELL_DISTRESS_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("campbell_distress_puzzle", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

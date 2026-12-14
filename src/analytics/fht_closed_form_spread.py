@@ -31,6 +31,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 from scipy import stats
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9\.\_\-]{1,16}$")
 SECRET_SALT = os.environ.get("NEXTOMNI_AUDIT_SALT", "nextomni_fht_audit_salt").encode("utf-8")
@@ -60,7 +61,7 @@ class FHTReceipt:
 
 
 def _compute_hmac(payload: str) -> str:
-    return hmac.new(SECRET_SALT, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("fht_closed_form_spread", payload)
 
 
 def verify_hmac_signature(payload: str, signature: str) -> bool:

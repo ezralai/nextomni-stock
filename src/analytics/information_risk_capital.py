@@ -34,8 +34,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-information-risk-eho-v111-secret"
 
 INFORMATION_RISK_REGIMES = (
     "SEVERE_ADVERSE_SELECTION_SURCHARGE",
@@ -91,7 +91,7 @@ def generate_information_risk_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over information risk metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{pin:.4f}|{surcharge_pct:.4f}|{hurdle_pct:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("information_risk_capital", payload)
 
 
 def verify_information_risk_audit_digest(receipt: InformationRiskReceipt) -> bool:

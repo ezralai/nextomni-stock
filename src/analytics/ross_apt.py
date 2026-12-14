@@ -45,8 +45,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-ross-apt-v126-secret"
 
 APT_REGIMES = (
     "ARBITRAGE_BUY_OPPORTUNITY",
@@ -120,7 +120,7 @@ def generate_ross_apt_audit_digest(
         f"{apt_arbitrage_spread_pct:.4f}|{systematic_variance_ratio_pct:.4f}|"
         f"{regime}|{calculated_at}"
     )
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("ross_apt", payload)
 
 
 def verify_ross_apt_audit_digest(receipt: RossAPTReceipt) -> bool:

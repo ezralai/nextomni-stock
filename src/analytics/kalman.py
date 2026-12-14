@@ -17,8 +17,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
+from src.security.audit import compute_receipt_hmac
 
-KALMAN_SIGNING_KEY = b"nextomni_kalman_secret_audit_key_v1"
 
 
 @dataclass
@@ -55,7 +55,7 @@ class KalmanSpreadReceipt:
             f"{self.delta_process_noise:.6e}:{self.latest_alpha:.4f}:{self.latest_beta:.4f}:"
             f"{self.latest_spread:.4f}:{self.latest_zscore:.4f}:{self.current_signal}"
         )
-        return hmac.new(KALMAN_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("kalman", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt provenance against unauthorized tampering."""

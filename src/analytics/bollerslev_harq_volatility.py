@@ -26,11 +26,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+from src.security.audit import compute_receipt_hmac
 
 # Secret key for HMAC-SHA256 signature sealing
-_HMAC_SECRET = os.environ.get(
-    "NEXTOMNI_AUDIT_HMAC_KEY", "nextomni-harq-volatility-audit-secret-2026"
-).encode("utf-8")
 
 # Strict ticker sanitization regex
 TICKER_REGEX = re.compile(r"^[A-Z0-9.]{1,10}$")
@@ -79,7 +77,7 @@ def compute_receipt_payload(receipt: BollerslevHARQReceipt) -> str:
 
 def _compute_hmac(payload: str) -> str:
     """Generate SHA256 HMAC for record verification."""
-    return hmac.new(_HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("bollerslev_harq_volatility", payload)
 
 
 def verify_hmac_signature(payload: str, signature: str) -> bool:

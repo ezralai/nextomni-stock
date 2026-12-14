@@ -38,8 +38,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-GROSS_PROFITABILITY_SIGNING_KEY = b"nextomni_gross_profitability_secret_key_v1"
 
 
 @dataclass
@@ -77,9 +77,7 @@ class GrossProfitabilityReceipt:
             f"{self.gross_profitability_pct:.4f}:{self.gross_margin_pct:.4f}:{self.asset_turnover:.4f}:"
             f"{self.debt_to_assets_pct:.4f}:{self.quality_score:.2f}:{self.is_value_trap}:{self.quality_regime}"
         )
-        return hmac.new(
-            GROSS_PROFITABILITY_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("gross_profitability", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the profitability receipt."""

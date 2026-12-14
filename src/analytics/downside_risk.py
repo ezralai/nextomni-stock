@@ -28,8 +28,8 @@ import pandas as pd
 from src.config import PRICE_COLUMN
 from src.data.db import get_observations
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-DOWNSIDE_SIGNING_KEY = b"nextomni_downside_risk_secret_key_v1"
 
 
 @dataclass
@@ -70,7 +70,7 @@ class DownsideRiskReceipt:
             f"{self.upside_beta:.4f}:{self.beta_asymmetry_spread:.4f}:"
             f"{self.downside_variance_ratio_pct:.2f}:{self.crash_sensitivity_tier}"
         )
-        return hmac.new(DOWNSIDE_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("downside_risk", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

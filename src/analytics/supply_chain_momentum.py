@@ -40,8 +40,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-SUPPLY_CHAIN_MOMENTUM_SIGNING_KEY = b"nextomni_supply_chain_momentum_secret_v1"
 
 
 @dataclass
@@ -87,11 +87,7 @@ class SupplyChainMomentumReceipt:
             f"{self.expected_supply_chain_alpha_pct:.2f}:{int(self.is_positive_spillover_leader)}:"
             f"{int(self.is_upstream_demand_collapse_trap)}:{self.regime}"
         )
-        return hmac.new(
-            SUPPLY_CHAIN_MOMENTUM_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("supply_chain_momentum", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

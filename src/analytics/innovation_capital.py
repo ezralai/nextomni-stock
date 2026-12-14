@@ -51,8 +51,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-INNOVATION_SIGNING_KEY = b"nextomni_innovation_capital_secret_v1"
 
 
 @dataclass
@@ -92,9 +92,7 @@ class InnovationCapitalReceipt:
             f"{self.expected_innovation_alpha_pct:.4f}:{self.is_high_innovation_alpha}:"
             f"{self.is_innovation_laggard}:{self.regime}"
         )
-        return hmac.new(
-            INNOVATION_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("innovation_capital", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the innovation receipt."""

@@ -41,8 +41,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-CAMPBELL_SHILLER_COCHRANE_SIGNING_KEY = b"nextomni_campbell_shiller_cochrane_identity_v1"
 
 
 @dataclass
@@ -92,11 +92,7 @@ class CampbellShillerCochraneReceipt:
             f"{int(self.is_discount_rate_opportunity)}:"
             f"{int(self.is_compressed_discount_rate_trap)}:{self.regime}"
         )
-        return hmac.new(
-            CAMPBELL_SHILLER_COCHRANE_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("campbell_shiller_cochrane", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

@@ -24,11 +24,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import scipy.stats as stats
+from src.security.audit import compute_receipt_hmac
 
 # Secret key for HMAC-SHA256 signature sealing
-_HMAC_SECRET = os.environ.get(
-    "NEXTOMNI_AUDIT_HMAC_KEY", "nextomni-andersen-har-j-audit-secret-2026"
-).encode("utf-8")
 
 # Strict ticker sanitization
 TICKER_REGEX = re.compile(r"^[A-Z0-9.]{1,10}$")
@@ -73,7 +71,7 @@ class AndersenHARJReceipt:
 
 def _compute_hmac(payload: str) -> str:
     """Generate SHA256 HMAC for record verification."""
-    return hmac.new(_HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("andersen_har_rv_jump", payload)
 
 
 def verify_hmac_signature(payload: str, signature: str) -> bool:

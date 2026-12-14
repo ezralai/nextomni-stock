@@ -28,8 +28,8 @@ import pandas as pd
 
 from src.features.microstructure import compute_corwin_schultz_spread
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-ROLL_SIGNING_KEY = b"nextomni_roll_effective_spread_secret_key_v1"
 
 
 @dataclass
@@ -66,7 +66,7 @@ class EffectiveSpreadReceipt:
             f"{self.composite_round_trip_bps:.2f}:{self.liquidity_tier}:"
             f"{self.has_positive_autocovariance}"
         )
-        return hmac.new(ROLL_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("effective_spread", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

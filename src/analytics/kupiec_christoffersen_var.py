@@ -34,9 +34,9 @@ from typing import Any, Dict, Sequence
 
 import numpy as np
 from scipy.stats import chi2
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
-HMAC_SECRET = b"kupiec-christoffersen-var-v190-secret"
 
 
 @dataclass(frozen=True)
@@ -103,7 +103,7 @@ def _build_hmac_payload(
 
 def sign_var_backtest_receipt(payload: str) -> str:
     """Compute HMAC-SHA256 hexadecimal signature for VaR backtest audit payload."""
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("kupiec_christoffersen_var", payload)
 
 
 def verify_hmac_signature(payload: str, signature: str) -> bool:

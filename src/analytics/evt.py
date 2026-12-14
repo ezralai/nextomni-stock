@@ -20,8 +20,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
 from scipy import optimize, stats
+from src.security.audit import compute_receipt_hmac
 
-EVT_SIGNING_KEY = b"nextomni_evt_secret_audit_key_v1"
 
 
 @dataclass
@@ -60,7 +60,7 @@ class EVTTailReceipt:
             f"{self.exceedances_count}:{self.gpd_shape_xi:.4f}:{self.gpd_scale_beta:.6f}:"
             f"{self.var_99_pct:.4f}:{self.cvar_99_pct:.4f}:{self.tail_fatness_regime}"
         )
-        return hmac.new(EVT_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("evt", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt against unauthorized record modification."""

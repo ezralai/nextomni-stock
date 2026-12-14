@@ -47,8 +47,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-DISTRESS_RISK_SIGNING_KEY = b"nextomni_distress_risk_secret_key_v1"
 
 
 @dataclass
@@ -91,9 +91,7 @@ class DistressRiskReceipt:
             f"{self.cashmta_pct:.4f}:{self.chs_linear_index:.4f}:{self.distress_probability_12m_pct:.4f}:"
             f"{self.is_solvent_safe_haven}:{self.is_distress_trap}:{self.regime}"
         )
-        return hmac.new(
-            DISTRESS_RISK_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("distress_risk", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the distress receipt."""

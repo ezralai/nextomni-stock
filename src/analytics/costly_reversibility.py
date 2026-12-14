@@ -34,8 +34,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-COSTLY_REVERSIBILITY_SIGNING_KEY = b"nextomni_lu_zhang_costly_reversibility_v1"
 
 
 @dataclass
@@ -81,11 +81,7 @@ class CostlyReversibilityReceipt:
             f"{int(self.is_compensated_irreversible_value_leader)}:"
             f"{int(self.is_stranded_capital_recession_trap)}:{self.regime}"
         )
-        return hmac.new(
-            COSTLY_REVERSIBILITY_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("costly_reversibility", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

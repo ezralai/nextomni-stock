@@ -42,8 +42,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-LONG_RUN_RISKS_SIGNING_KEY = b"nextomni_bansal_yaron_long_run_risks_v1"
 
 
 @dataclass
@@ -91,11 +91,7 @@ class LongRunRisksReceipt:
             f"{self.expected_lrr_alpha_pct:.2f}:{int(self.is_high_lrr_growth_premium_leader)}:"
             f"{int(self.is_macro_uncertainty_safe_haven)}:{self.regime}"
         )
-        return hmac.new(
-            LONG_RUN_RISKS_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("long_run_risks", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

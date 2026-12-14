@@ -30,9 +30,9 @@ from typing import Any, Dict, Sequence, Tuple
 
 import numpy as np
 from scipy.stats import f as f_dist
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9]{1,6}(\.[A-Z]{2})?$")
-HMAC_SECRET = b"gibbons-ross-shanken-v183-secret"
 
 
 @dataclass(frozen=True)
@@ -93,7 +93,7 @@ def _build_hmac_payload(
 
 def sign_grs_receipt(payload: str) -> str:
     """Compute HMAC-SHA256 hexadecimal signature for GRS multivariate audit payload."""
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("gibbons_ross_shanken", payload)
 
 
 def verify_hmac_signature(payload: str, signature: str) -> bool:

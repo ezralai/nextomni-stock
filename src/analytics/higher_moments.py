@@ -34,8 +34,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-HIGHER_MOMENTS_SIGNING_KEY = b"nextomni_higher_moments_secret_key_v1"
 
 
 @dataclass
@@ -77,9 +77,7 @@ class HigherMomentsReceipt:
             f"{self.cokurtosis_beta:.4f}:{self.cokurtosis_t_stat:.4f}:"
             f"{self.expected_coskewness_premium_pct:.4f}:{self.higher_moment_risk_regime}"
         )
-        return hmac.new(
-            HIGHER_MOMENTS_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("higher_moments", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity of the higher moments receipt."""

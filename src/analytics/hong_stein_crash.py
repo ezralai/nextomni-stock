@@ -32,8 +32,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-hong-stein-crash-v119-secret"
 
 CRASH_REGIMES = (
     "ACUTE_CRASH_VULNERABILITY",
@@ -87,7 +87,7 @@ def generate_hong_stein_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over Hong & Stein crash metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{dispersion:.4f}|{constraint:.4f}|{overhang:.4f}|{skewness:.4f}|{crash_index:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("hong_stein_crash", payload)
 
 
 def verify_hong_stein_audit_digest(receipt: HongSteinCrashReceipt) -> bool:

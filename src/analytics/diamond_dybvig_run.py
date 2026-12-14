@@ -39,8 +39,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-diamond-dybvig-run-v124-secret"
 
 DIAMOND_DYBVIG_REGIMES = (
     "SYSTEMIC_COORDINATION_RUN",
@@ -116,7 +116,7 @@ def generate_diamond_dybvig_audit_digest(
         f"{exhaustion_threshold_fbar:.4f}|{patient_t2_expected_payoff:.4f}|{run_hazard_probability:.4f}|"
         f"{distressed_asset_price:.4f}|{regime}|{int(deposit_insurance_active)}|{calculated_at}"
     )
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("diamond_dybvig_run", payload)
 
 
 def verify_diamond_dybvig_audit_digest(receipt: DiamondDybvigReceipt) -> bool:

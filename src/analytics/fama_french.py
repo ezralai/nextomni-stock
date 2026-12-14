@@ -32,8 +32,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-FAMA_FRENCH_SIGNING_KEY = b"nextomni_fama_french_carhart_secret_key_v1"
 
 
 @dataclass
@@ -90,9 +90,7 @@ class FamaFrenchReceipt:
             f"{self.momentum_beta:.4f}:{self.r_squared_adjusted:.4f}:"
             f"{self.idiosyncratic_annualized_vol_pct:.4f}"
         )
-        return hmac.new(
-            FAMA_FRENCH_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("fama_french", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity of the factor receipt and cryptographic seal."""

@@ -36,8 +36,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-MAX_LOTTERY_SIGNING_KEY = b"nextomni_max_lottery_secret_key_v1"
 
 
 @dataclass
@@ -75,9 +75,7 @@ class MaxLotteryReceipt:
             f"{self.lottery_demand_score:.4f}:{self.expected_alpha_drag_ann_pct:.4f}:"
             f"{self.lottery_regime}"
         )
-        return hmac.new(
-            MAX_LOTTERY_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("max_lottery", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the lottery receipt."""

@@ -46,8 +46,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-MOMENTUM_LIFECYCLE_SIGNING_KEY = b"nextomni_momentum_lifecycle_secret_v1"
 
 
 @dataclass
@@ -85,9 +85,7 @@ class MomentumLifeCycleReceipt:
             f"{self.is_crowded_winner}:{self.is_capitulation_loser}:{self.is_neglected_loser}:"
             f"{self.expected_mlc_alpha_pct:.4f}:{self.regime}"
         )
-        return hmac.new(
-            MOMENTUM_LIFECYCLE_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("momentum_lifecycle", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the MLC receipt."""

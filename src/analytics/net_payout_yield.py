@@ -39,8 +39,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-NET_PAYOUT_YIELD_SIGNING_KEY = b"nextomni_net_payout_yield_secret_v1"
 
 
 @dataclass
@@ -87,11 +87,7 @@ class NetPayoutYieldReceipt:
             f"{self.expected_payout_alpha_pct:.2f}:{int(self.is_share_cannibal)}:"
             f"{int(self.is_unsustainable_debt_payout)}:{int(self.is_dilution_trap)}:{self.regime}"
         )
-        return hmac.new(
-            NET_PAYOUT_YIELD_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("net_payout_yield", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

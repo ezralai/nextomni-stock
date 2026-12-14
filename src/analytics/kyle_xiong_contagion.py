@@ -31,8 +31,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-kyle-xiong-contagion-v117-secret"
 
 CONTAGION_REGIMES = (
     "SYSTEMIC_LIQUIDATION_CONTAGION",
@@ -86,7 +86,7 @@ def generate_kyle_xiong_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over Kyle & Xiong contagion metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{wealth_ratio:.4f}|{spillover_beta:.4f}|{excess_corr:.4f}|{liquidation_pressure:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("kyle_xiong_contagion", payload)
 
 
 def verify_kyle_xiong_audit_digest(receipt: KyleXiongReceipt) -> bool:

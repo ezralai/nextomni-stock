@@ -41,8 +41,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-black-leverage-v128-secret"
 
 BLACK_LEVERAGE_REGIMES = (
     "ACUTE_LEVERAGE_AMPLIFICATION",
@@ -107,7 +107,7 @@ def generate_black_leverage_audit_digest(
         f"{volatility_feedback_discount_pct:.4f}|{feedback_adjusted_price:.4f}|"
         f"{regime}|{calculated_at}"
     )
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("black_leverage_effect", payload)
 
 
 def verify_black_leverage_audit_digest(receipt: BlackLeverageReceipt) -> bool:

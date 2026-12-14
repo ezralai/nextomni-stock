@@ -25,20 +25,20 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
+from src.security.audit import _resolve_hmac_secret, compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9\.\_\-]{1,10}$")
-_DEFAULT_HMAC_SECRET = b"nextomni-bouchaud-propagator-2004-secret"
 
 
 def _get_hmac_secret() -> bytes:
     env_secret = os.getenv("NEXTOMNI_HMAC_SECRET")
     if env_secret:
         return env_secret.encode("utf-8")
-    return _DEFAULT_HMAC_SECRET
+    return _resolve_hmac_secret()
 
 
 def _compute_hmac(payload: str) -> str:
-    return hmac.new(_get_hmac_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("bouchaud_propagator_impact", payload)
 
 
 def compute_receipt_payload(receipt: BouchaudPropagatorReceipt) -> str:

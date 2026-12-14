@@ -30,6 +30,7 @@ from datetime import datetime, timezone
 from typing import Optional, Sequence
 
 import numpy as np
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9\.\_\-]{1,16}$")
 SECRET_SALT = os.environ.get("NEXTOMNI_AUDIT_SALT", "nextomni_gkn_audit_salt").encode("utf-8")
@@ -59,7 +60,7 @@ class GKNReceipt:
 
 
 def _compute_hmac(payload: str) -> str:
-    return hmac.new(SECRET_SALT, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("gkn_spread_decomposition", payload)
 
 
 def verify_hmac_signature(payload: str, signature: str) -> bool:

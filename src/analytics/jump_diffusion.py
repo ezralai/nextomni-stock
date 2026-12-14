@@ -30,8 +30,8 @@ from scipy.stats import norm
 from src.config import PRICE_COLUMN
 from src.data.db import get_observations
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-JUMP_SIGNING_KEY = b"nextomni_jump_diffusion_secret_key_v1"
 
 # BNS (2004, 2006) Asymptotic Constants
 # mu_1 = E[|Z|] = sqrt(2 / pi)
@@ -83,7 +83,7 @@ class JumpDiffusionReceipt:
             f"{self.annualized_jump_vol_pct:.4f}:{self.jump_contribution_ratio:.4f}:"
             f"{self.bns_z_statistic:.4f}:{self.has_significant_jump}:{self.jump_regime}"
         )
-        return hmac.new(JUMP_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("jump_diffusion", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

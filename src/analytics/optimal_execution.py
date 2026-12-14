@@ -24,9 +24,9 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
 
-OPTIMAL_EXECUTION_SIGNING_KEY = b"nextomni_almgren_chriss_optimal_execution_key_v1"
 
 
 @dataclass
@@ -81,9 +81,7 @@ class ExecutionTrajectoryReceipt:
             f"{self.expected_total_shortfall_dollars:.4f}:{self.expected_total_shortfall_bps:.2f}:"
             f"{self.shortfall_std_dev_dollars:.4f}"
         )
-        return hmac.new(
-            OPTIMAL_EXECUTION_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("optimal_execution", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity of the execution plan and cryptographic signature."""

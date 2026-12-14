@@ -37,8 +37,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-BELIEF_DISPERSION_SIGNING_KEY = b"nextomni_belief_dispersion_secret_v1"
 
 
 @dataclass
@@ -82,11 +82,7 @@ class BeliefDispersionReceipt:
             f"{self.expected_dispersion_alpha_pct:.2f}:{int(self.is_high_consensus_compounder)}:"
             f"{int(self.is_miller_overpricing_trap)}:{self.regime}"
         )
-        return hmac.new(
-            BELIEF_DISPERSION_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("belief_dispersion", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

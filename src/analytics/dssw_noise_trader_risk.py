@@ -45,8 +45,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-dssw-noise-v127-secret"
 
 DSSW_REGIMES = (
     "NOISE_TRADER_SENTIMENT_EUPHORIA",
@@ -114,7 +114,7 @@ def generate_dssw_audit_digest(
         f"{create_space_discount_dollar:.4f}|{expected_return_differential_pct:.4f}|"
         f"{regime}|{calculated_at}"
     )
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("dssw_noise_trader_risk", payload)
 
 
 def verify_dssw_audit_digest(receipt: DSSWReceipt) -> bool:

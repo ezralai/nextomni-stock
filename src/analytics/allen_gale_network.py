@@ -35,8 +35,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-allen-gale-network-v122-secret"
 
 NETWORK_REGIMES = (
     "SYSTEMIC_CASCADE_COLLAPSE",
@@ -90,7 +90,7 @@ def generate_allen_gale_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over Allen & Gale network contagion metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{completeness:.4f}|{shock:.4f}|{multiplier:.4f}|{contagion_index:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("allen_gale_network", payload)
 
 
 def verify_allen_gale_audit_digest(receipt: AllenGaleNetworkReceipt) -> bool:

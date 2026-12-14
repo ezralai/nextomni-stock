@@ -40,8 +40,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-LIQUIDITY_COMMONALITY_SIGNING_KEY = b"nextomni_liquidity_commonality_secret_v1"
 
 
 @dataclass
@@ -87,11 +87,7 @@ class LiquidityCommonalityReceipt:
             f"{self.expected_commonality_alpha_pct:.2f}:{int(self.is_idiosyncratic_liquidity_haven)}:"
             f"{int(self.is_systemic_contagion_trap)}:{self.regime}"
         )
-        return hmac.new(
-            LIQUIDITY_COMMONALITY_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("liquidity_commonality", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

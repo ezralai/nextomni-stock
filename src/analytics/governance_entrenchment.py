@@ -42,8 +42,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-GOVERNANCE_ENTRENCHMENT_SIGNING_KEY = b"nextomni_governance_entrenchment_secret_v1"
 
 
 @dataclass
@@ -87,11 +87,7 @@ class GovernanceEntrenchmentReceipt:
             f"{self.agency_cost_wedge_index:.4f}:{self.expected_governance_alpha_pct:.2f}:"
             f"{int(self.is_shareholder_democracy)}:{int(self.is_managerial_dictatorship_trap)}:{self.regime}"
         )
-        return hmac.new(
-            GOVERNANCE_ENTRENCHMENT_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("governance_entrenchment", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

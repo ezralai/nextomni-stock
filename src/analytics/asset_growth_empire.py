@@ -39,8 +39,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-ASSET_GROWTH_EMPIRE_SIGNING_KEY = b"nextomni_asset_growth_empire_secret_v1"
 
 
 @dataclass
@@ -84,11 +84,7 @@ class AssetGrowthEmpireReceipt:
             f"{self.empire_building_score:.4f}:{self.expected_allocation_alpha_pct:.2f}:"
             f"{int(self.is_disciplined_allocator)}:{int(self.is_empire_builder_trap)}:{self.regime}"
         )
-        return hmac.new(
-            ASSET_GROWTH_EMPIRE_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("asset_growth_empire", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

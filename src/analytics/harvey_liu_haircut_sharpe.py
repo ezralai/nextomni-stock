@@ -27,9 +27,9 @@ from typing import Sequence
 
 import numpy as np
 from scipy.stats import norm
+from src.security.audit import compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Za-z0-9._-]{1,20}$")
-DEFAULT_HMAC_KEY = "nextomni-stock-hlz-2016-audit-key"
 
 
 @dataclass(frozen=True)
@@ -84,8 +84,7 @@ def _build_hmac_payload(
 
 
 def sign_haircut_receipt(payload: str) -> str:
-    key = os.environ.get("NEXTOMNI_STOCK_HMAC_KEY", DEFAULT_HMAC_KEY).encode("utf-8")
-    return hmac.new(key, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("harvey_liu_haircut_sharpe", payload)
 
 
 def verify_hmac_signature(payload: str, signature: str) -> bool:

@@ -47,8 +47,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-CONTRARIAN_SIGNING_KEY = b"nextomni_contrarian_extrapolation_secret_v1"
 
 
 @dataclass
@@ -90,9 +90,7 @@ class ContrarianExtrapolationReceipt:
             f"{self.expectation_discrepancy:.4f}:{self.expected_contrarian_alpha_pct:.4f}:"
             f"{self.is_contrarian_value}:{self.is_glamour_trap}:{self.regime}"
         )
-        return hmac.new(
-            CONTRARIAN_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("contrarian_extrapolation", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the contrarian receipt."""

@@ -48,8 +48,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-Q_FACTOR_SIGNING_KEY = b"nextomni_q_factor_secret_key_v1"
 
 
 @dataclass
@@ -90,9 +90,7 @@ class QFactorReceipt:
             f"{self.expected_q_alpha_pct:.4f}:{self.is_disciplined_compounder}:"
             f"{self.is_overinvestor_trap}:{self.regime}"
         )
-        return hmac.new(
-            Q_FACTOR_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("q_factor", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the q-factor receipt."""

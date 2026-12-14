@@ -36,8 +36,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker, SecurityValidationError
+from src.security.audit import compute_receipt_hmac
 
-HMAC_SECRET = b"nextomni-geanakoplos-leverage-v123-secret"
 
 LEVERAGE_REGIMES = (
     "ACUTE_MARGIN_SQUEEZE_PANIC",
@@ -92,7 +92,7 @@ def generate_leverage_audit_digest(
 ) -> str:
     """Compute HMAC-SHA256 digest over Geanakoplos leverage cycle metrics."""
     payload = f"{ticker}|{latest_price:.4f}|{haircut_m:.4f}|{leverage_ratio:.4f}|{pressure:.4f}|{total_hurdle:.4f}|{regime}|{timestamp}"
-    return hmac.new(HMAC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("geanakoplos_leverage_cycle", payload)
 
 
 def verify_leverage_audit_digest(receipt: GeanakoplosLeverageReceipt) -> bool:

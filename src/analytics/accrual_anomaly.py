@@ -50,8 +50,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-ACCRUAL_ANOMALY_SIGNING_KEY = b"nextomni_accrual_anomaly_secret_v1"
 
 
 @dataclass
@@ -91,9 +91,7 @@ class AccrualAnomalyReceipt:
             f"{self.earnings_quality_index:.2f}:{self.expected_accrual_alpha_pct:.4f}:"
             f"{self.is_cash_quality_compounder}:{self.is_accrual_trap}:{self.regime}"
         )
-        return hmac.new(
-            ACCRUAL_ANOMALY_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("accrual_anomaly", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the accrual receipt."""

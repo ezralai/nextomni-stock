@@ -26,8 +26,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-PASTOR_STAMBAUGH_SIGNING_KEY = b"nextomni_pastor_stambaugh_secret_key_v1"
 
 
 @dataclass
@@ -66,9 +66,7 @@ class PastorStambaughReceipt:
             f"{self.annualized_alpha_pct:.4f}:{self.average_price_impact_gamma:.4f}:"
             f"{self.expected_liquidity_premium_pct:.4f}:{self.liquidity_risk_regime}"
         )
-        return hmac.new(
-            PASTOR_STAMBAUGH_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("pastor_stambaugh", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity of the Pástor-Stambaugh liquidity receipt."""

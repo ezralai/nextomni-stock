@@ -54,8 +54,8 @@ import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-SHORT_TERM_REVERSAL_SIGNING_KEY = b"nextomni_reversal_secret_key_v1"
 
 
 @dataclass
@@ -99,9 +99,7 @@ class ShortTermReversalReceipt:
             f"{self.intermediate_momentum_12_2_pct:.4f}:{self.is_bullish_intermediate_trend}:"
             f"{self.is_liquidity_dip_buy}:{self.is_falling_knife}:{self.regime}"
         )
-        return hmac.new(
-            SHORT_TERM_REVERSAL_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("short_term_reversal", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity and tamper-resistance of the reversal receipt."""

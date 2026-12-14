@@ -39,8 +39,8 @@ import numpy as np
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-STUB_VALUE_ARBITRAGE_SIGNING_KEY = b"nextomni_lamont_thaler_stub_arbitrage_v1"
 
 
 @dataclass
@@ -86,11 +86,7 @@ class StubValueArbitrageReceipt:
             f"{self.expected_convergence_alpha_pct:.2f}:"
             f"{int(self.is_negative_stub_violation)}:{int(self.is_compressed_stub_opportunity)}:{self.regime}"
         )
-        return hmac.new(
-            STUB_VALUE_ARBITRAGE_SIGNING_KEY,
-            payload.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
+        return compute_receipt_hmac("stub_value_arbitrage", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper resistance."""

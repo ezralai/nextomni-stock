@@ -25,9 +25,9 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
+from src.security.audit import _resolve_hmac_secret, compute_receipt_hmac
 
 TICKER_REGEX = re.compile(r"^[A-Z0-9\.\_\-]{1,10}$")
-_DEFAULT_HMAC_SECRET = b"nextomni-farmer-patelli-zovko-2005-secret"
 
 # Default empirical level-depth ladder (multipliers of best-level depth)
 DEFAULT_DEPTH_MULTIPLIERS = [1.0, 1.45, 1.85, 2.20, 2.50]
@@ -37,11 +37,11 @@ def _get_hmac_secret() -> bytes:
     env_secret = os.getenv("NEXTOMNI_HMAC_SECRET")
     if env_secret:
         return env_secret.encode("utf-8")
-    return _DEFAULT_HMAC_SECRET
+    return _resolve_hmac_secret()
 
 
 def _compute_hmac(payload: str) -> str:
-    return hmac.new(_get_hmac_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return compute_receipt_hmac("farmer_patelli_zovko_lob", payload)
 
 
 def compute_receipt_payload(receipt: FarmerPatelliZovkoReceipt) -> str:

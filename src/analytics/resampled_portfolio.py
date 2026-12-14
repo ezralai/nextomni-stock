@@ -29,8 +29,8 @@ from src.analytics.portfolio import (
     compute_ledoit_wolf_covariance,
 )
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-RESAMPLED_SIGNING_KEY = b"nextomni_resampled_frontier_secret_key_v1"
 
 
 @dataclass
@@ -84,7 +84,7 @@ class ResampledFrontierReceipt:
             f"{self.classical_max_sharpe.sharpe_ratio:.4f}:{self.resampled_max_sharpe.sharpe_ratio:.4f}:"
             f"{self.michaud_diversification_gain_pct:.4f}"
         )
-        return hmac.new(RESAMPLED_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("resampled_portfolio", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

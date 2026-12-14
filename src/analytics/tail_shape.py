@@ -26,8 +26,8 @@ import pandas as pd
 
 from src.data.db import get_observations
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-TAIL_SHAPE_SIGNING_KEY = b"nextomni_tail_shape_audit_secret_key_v1"
 
 # Standard normal reference constants
 GAUSSIAN_MOORS_KURTOSIS = 1.233
@@ -67,7 +67,7 @@ class TailShapeReceipt:
             f"{self.tail_asymmetry_ratio:.4f}:{self.hogg_tail_weight:.4f}:"
             f"{self.tail_shape_regime}"
         )
-        return hmac.new(TAIL_SHAPE_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return compute_receipt_hmac("tail_shape", payload)
 
     def verify_integrity(self) -> bool:
         """Verify receipt authenticity and cryptographic tamper status."""

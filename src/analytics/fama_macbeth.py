@@ -32,8 +32,8 @@ from src.analytics.fama_french import construct_synthetic_factor_proxies
 from src.analytics.portfolio import build_aligned_returns_matrix
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
+from src.security.audit import compute_receipt_hmac
 
-FAMA_MACBETH_SIGNING_KEY = b"nextomni_fama_macbeth_secret_key_v1"
 
 
 @dataclass
@@ -80,9 +80,7 @@ class FamaMacBethReceipt:
             f"{self.cross_sectional_r_squared:.4f}:{self.pricing_error_rmse_ann_pct:.4f}:"
             f"{self.is_model_rejected_5pct}"
         )
-        return hmac.new(
-            FAMA_MACBETH_SIGNING_KEY, payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
+        return compute_receipt_hmac("fama_macbeth", payload)
 
     def verify_integrity(self) -> bool:
         """Verify authenticity of the Fama-MacBeth pricing receipt."""
