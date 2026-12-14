@@ -8,7 +8,7 @@ from datetime import datetime
 import logging
 from pathlib import Path
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from src.config import DATABASE_PATH, SUPPORTED_EXCHANGES
 from src.data.base_provider import BaseMarketDataProvider
@@ -27,6 +27,8 @@ class EvaluationDaemon:
         db_path: Optional[Path] = None,
         poll_interval_seconds: int = 300,
     ):
+        if poll_interval_seconds < 0:
+            raise ValueError(f"poll_interval_seconds must be >= 0, got {poll_interval_seconds}")
         self.db_path = db_path or DATABASE_PATH
         self.tracker = PredictionTracker(provider=provider, db_path=self.db_path)
         self.poll_interval = poll_interval_seconds
@@ -88,6 +90,10 @@ class EvaluationDaemon:
     ) -> None:
         """Run continuous monitoring loop until interrupted or max iterations reached."""
         interval = self.poll_interval if interval_seconds is None else interval_seconds
+        if interval < 0:
+            raise ValueError(f"interval_seconds must be >= 0, got {interval}")
+        if interval == 0 and max_iterations is None:
+            raise ValueError("interval_seconds must be > 0 when max_iterations is None to prevent busy-spinning.")
         iterations = 0
 
         logger.info(
@@ -95,12 +101,15 @@ class EvaluationDaemon:
         )
         try:
             while max_iterations is None or iterations < max_iterations:
-                res = self.run_once()
-                eval_metrics = res["reconciliation_metrics"]
-                logger.info(
-                    f"Daemon cycle {iterations + 1}: Evaluated={eval_metrics.get('evaluated', 0)}, "
-                    f"Awaiting={eval_metrics.get('awaiting', 0)}, Pending={eval_metrics.get('pending', 0)}"
-                )
+                try:
+                    res = self.run_once()
+                    eval_metrics = res["reconciliation_metrics"]
+                    logger.info(
+                        f"Daemon cycle {iterations + 1}: Evaluated={eval_metrics.get('evaluated', 0)}, "
+                        f"Awaiting={eval_metrics.get('awaiting', 0)}, Pending={eval_metrics.get('pending', 0)}"
+                    )
+                except Exception as exc:
+                    logger.error(f"Daemon cycle {iterations + 1} encountered transient error: {exc}", exc_info=True)
                 iterations += 1
                 if max_iterations is not None and iterations >= max_iterations:
                     break

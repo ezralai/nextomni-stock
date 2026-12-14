@@ -9,6 +9,7 @@ conditioned on the prevailing volatility-trend regime:
 - PANIC_CRISIS: Heavily overweights regularized linear shrinkage to protect capital.
 """
 
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import joblib
@@ -81,6 +82,9 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         except (ValueError, TypeError):
             return "DEFAULT"
 
+        if not (math.isfinite(trend_val) and math.isfinite(vol_val)):
+            return "DEFAULT"
+
         is_bullish = trend_val >= 1.0
         is_high_vol = vol_val > 1.15
 
@@ -92,6 +96,48 @@ class RegimeAdaptiveForecaster(BaseForecaster):
             return "DISTRIBUTION"
         else:
             return "PANIC_CRISIS"
+
+    def _resolve_row_weights(
+        self, X_df: pd.DataFrame
+    ) -> Tuple[np.ndarray, np.ndarray, str, Tuple[float, float]]:
+        """Compute per-row (w_linear, w_gb) strictly from each row's own features (zero batch lookahead)."""
+        n = len(X_df)
+        default_w = self.get_regime_weights("DEFAULT")
+        if n == 0:
+            return np.array([], dtype=float), np.array([], dtype=float), "DEFAULT", default_w
+
+        if "price_to_sma_20" not in X_df.columns or "vol_regime_ratio" not in X_df.columns:
+            w_lin_arr = np.full(n, default_w[0], dtype=float)
+            w_gb_arr = np.full(n, default_w[1], dtype=float)
+            return w_lin_arr, w_gb_arr, "DEFAULT", default_w
+
+        trend_vals = pd.to_numeric(X_df["price_to_sma_20"], errors="coerce").to_numpy(dtype=float)
+        vol_vals = pd.to_numeric(X_df["vol_regime_ratio"], errors="coerce").to_numpy(dtype=float)
+
+        w_lin_arr = np.empty(n, dtype=float)
+        w_gb_arr = np.empty(n, dtype=float)
+        last_regime = "DEFAULT"
+
+        for i in range(n):
+            t_val = trend_vals[i]
+            v_val = vol_vals[i]
+            if not (math.isfinite(t_val) and math.isfinite(v_val)):
+                reg = "DEFAULT"
+            elif t_val >= 1.0 and v_val <= 1.15:
+                reg = "BULL_TREND"
+            elif t_val >= 1.0 and v_val > 1.15:
+                reg = "EUPHORIC_MOMENTUM"
+            elif t_val < 1.0 and v_val <= 1.15:
+                reg = "DISTRIBUTION"
+            else:
+                reg = "PANIC_CRISIS"
+            wl, wg = self.get_regime_weights(reg)
+            w_lin_arr[i] = wl
+            w_gb_arr[i] = wg
+            last_regime = reg
+
+        last_weights = (float(w_lin_arr[-1]), float(w_gb_arr[-1]))
+        return w_lin_arr, w_gb_arr, last_regime, last_weights
 
     def get_regime_weights(self, regime: str) -> Tuple[float, float]:
         """Retrieve (w_linear, w_gb) for the given regime."""
@@ -113,15 +159,19 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         self.linear_model.fit(X_df, y_arr, p_arr)
         self.gb_model.fit(X_df, y_arr, p_arr, fit_quantiles=fit_quantiles)
 
-        self.last_detected_regime = self.classify_regime(X_df)
-        self.last_active_weights = self.get_regime_weights(self.last_detected_regime)
+        w_lin_arr, w_gb_arr, last_regime, last_weights = self._resolve_row_weights(X_df)
+        self.last_detected_regime = last_regime
+        self.last_active_weights = last_weights
 
-        w_lin, w_gb = self.last_active_weights
-        pred_full = w_lin * self.linear_model.predict(X_df, p_arr) + w_gb * self.gb_model.predict(X_df, p_arr)
+        pred_full = (
+            w_lin_arr * self.linear_model.predict(X_df, p_arr)
+            + w_gb_arr * self.gb_model.predict(X_df, p_arr)
+        )
         target_ret = (y_arr - p_arr) / np.maximum(p_arr, 1e-6)
         pred_ret = (pred_full - p_arr) / np.maximum(p_arr, 1e-6)
         res = target_ret - pred_ret
-        self.residual_std_ = max(float(np.std(res)), 1e-4) if len(res) > 1 else 0.015
+        finite_res = res[np.isfinite(res)]
+        self.residual_std_ = max(float(np.std(finite_res)), 1e-4) if len(finite_res) > 1 else 0.015
 
         self._fitted = True
         return self
@@ -131,7 +181,7 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         X: Union[np.ndarray, pd.DataFrame],
         p_origin: Union[float, np.ndarray, pd.Series],
     ) -> np.ndarray:
-        """Generate point forecasts with dynamic regime-adaptive weighting."""
+        """Generate point forecasts with per-row dynamic regime-adaptive weighting."""
         if not self._fitted:
             raise RuntimeError("Model must be fitted before predict.")
 
@@ -139,13 +189,12 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         pred_lin = self.linear_model.predict(X_df, p_origin)
         pred_gb = self.gb_model.predict(X_df, p_origin)
 
-        # Detect regime for current batch
-        regime = self.classify_regime(X_df)
-        self.last_detected_regime = regime
-        w_lin, w_gb = self.get_regime_weights(regime)
-        self.last_active_weights = (w_lin, w_gb)
+        # Classify regime strictly per observation row (zero batch lookahead)
+        w_lin_arr, w_gb_arr, last_regime, last_weights = self._resolve_row_weights(X_df)
+        self.last_detected_regime = last_regime
+        self.last_active_weights = last_weights
 
-        return (w_lin * pred_lin) + (w_gb * pred_gb)
+        return (w_lin_arr * pred_lin) + (w_gb_arr * pred_gb)
 
     def predict_interval(
         self,
@@ -153,7 +202,7 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         p_origin: Union[float, np.ndarray, pd.Series],
         confidence_level: float = 0.80,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Generate prediction intervals with dynamic regime-adaptive blending."""
+        """Generate prediction intervals with per-row dynamic regime-adaptive blending."""
         if not self._fitted:
             raise RuntimeError("Model must be fitted before predict_interval.")
 
@@ -161,14 +210,13 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         p_lin, low_lin, up_lin = self.linear_model.predict_interval(X_df, p_origin, confidence_level=confidence_level)
         p_gb, low_gb, up_gb = self.gb_model.predict_interval(X_df, p_origin, confidence_level=confidence_level)
 
-        regime = self.classify_regime(X_df)
-        self.last_detected_regime = regime
-        w_lin, w_gb = self.get_regime_weights(regime)
-        self.last_active_weights = (w_lin, w_gb)
+        w_lin_arr, w_gb_arr, last_regime, last_weights = self._resolve_row_weights(X_df)
+        self.last_detected_regime = last_regime
+        self.last_active_weights = last_weights
 
-        p_blend = (w_lin * p_lin) + (w_gb * p_gb)
-        low_blend = (w_lin * low_lin) + (w_gb * low_gb)
-        up_blend = (w_lin * up_lin) + (w_gb * up_gb)
+        p_blend = np.maximum(0.01, (w_lin_arr * p_lin) + (w_gb_arr * p_gb))
+        low_blend = np.minimum(p_blend, np.maximum(0.01, (w_lin_arr * low_lin) + (w_gb_arr * low_gb)))
+        up_blend = np.maximum(p_blend, (w_lin_arr * up_lin) + (w_gb_arr * up_gb))
         return p_blend, low_blend, up_blend
 
     def get_feature_importances(self) -> Dict[str, float]:

@@ -15,10 +15,8 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -275,9 +273,10 @@ def evaluate_deflated_sharpe_profile(
     assert_finite_number(benchmark_sharpe_ann, "benchmark_sharpe_ann")
 
     if isinstance(returns, pd.Series):
-        s_ret = returns.dropna().astype(float)
+        s_ret = pd.to_numeric(returns, errors="coerce")
     else:
-        s_ret = pd.Series(returns).dropna().astype(float)
+        s_ret = pd.to_numeric(pd.Series(returns), errors="coerce")
+    s_ret = s_ret.replace([np.inf, -np.inf], np.nan).dropna().astype(float)
 
     n_sessions = len(s_ret)
     if n_sessions < 10:
@@ -297,8 +296,14 @@ def evaluate_deflated_sharpe_profile(
     ann_sr = daily_sr * math.sqrt(252.0)
 
     # Statistical moments: Skewness and Pearson Kurtosis (where normal = 3.0)
-    skew = float(scipy_skew(excess_returns, bias=False))
-    kurt = float(scipy_kurtosis(excess_returns, fisher=False, bias=False))
+    if std_excess <= 1e-12:
+        skew = 0.0
+        kurt = 3.0
+    else:
+        raw_skew = float(scipy_skew(excess_returns, bias=False))
+        raw_kurt = float(scipy_kurtosis(excess_returns, fisher=False, bias=False))
+        skew = raw_skew if math.isfinite(raw_skew) else 0.0
+        kurt = raw_kurt if math.isfinite(raw_kurt) else 3.0
 
     # Benchmark daily Sharpe
     bench_daily_sr = benchmark_sharpe_ann / math.sqrt(252.0)
