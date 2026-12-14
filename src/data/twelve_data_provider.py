@@ -5,6 +5,8 @@ and seamless fallback to Yahoo Finance when API keys are absent or quotas are re
 """
 
 import os
+import threading
+import time
 from typing import Any, Dict, Optional, Tuple
 import requests
 import pandas as pd
@@ -13,6 +15,7 @@ from src.config import FEED_REALTIME, SUPPORTED_EXCHANGES
 from src.data.base_provider import BaseMarketDataProvider
 from src.data.rate_limiter import ProviderQuotaTracker, get_quota_tracker
 from src.data.yfinance_provider import YahooFinanceProvider
+from src.security.validators import validate_exchange, validate_ticker
 
 
 class TwelveDataProvider(BaseMarketDataProvider):
@@ -24,9 +27,15 @@ class TwelveDataProvider(BaseMarketDataProvider):
         max_requests_per_minute: int = 8,
         fallback_provider: Optional[BaseMarketDataProvider] = None,
         quota_tracker: Optional[ProviderQuotaTracker] = None,
+        quote_ttl_seconds: int = 0,
     ):
+        if int(quote_ttl_seconds) < 0:
+            raise ValueError(f"quote_ttl_seconds must be >= 0, got {quote_ttl_seconds}")
         self.api_key = api_key if api_key is not None else os.getenv("NEXTOMNI_STOCK_TWELVE_DATA_API_KEY", "")
         self.max_requests_per_minute = max_requests_per_minute
+        self.quote_ttl_seconds = int(quote_ttl_seconds)
+        self._lock = threading.Lock()
+        self._quote_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
         self.fallback = fallback_provider or YahooFinanceProvider()
         if quota_tracker is not None:
             self.quota_tracker = quota_tracker
@@ -36,6 +45,11 @@ class TwelveDataProvider(BaseMarketDataProvider):
             self.quota_tracker = ProviderQuotaTracker(
                 provider="TwelveData", max_requests_per_minute=max_requests_per_minute
             )
+
+    def clear_cache(self) -> None:
+        """Clear in-memory quote TTL cache."""
+        with self._lock:
+            self._quote_cache.clear()
 
     @property
     def name(self) -> str:
@@ -64,20 +78,31 @@ class TwelveDataProvider(BaseMarketDataProvider):
         exchange: str,
     ) -> Dict[str, Any]:
         """Fetch the latest quote using Twelve Data or fallback to Yahoo Finance."""
+        clean_ticker = validate_ticker(ticker)
+        clean_exchange = validate_exchange(exchange)
+        cache_key = (clean_ticker, clean_exchange)
+
+        if self.quote_ttl_seconds > 0:
+            now = time.monotonic()
+            with self._lock:
+                cached = self._quote_cache.get(cache_key)
+                if cached is not None and (now - cached[0]) < self.quote_ttl_seconds:
+                    return dict(cached[1])
+
         if not self.api_key:
             # Fallback directly when no API key configured
-            fb_quote = self.fallback.fetch_latest_quote(ticker, exchange)
+            fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
             fb_quote["note"] = "Twelve Data API key not configured; using Yahoo Finance fallback."
             return fb_quote
 
         if not self._check_rate_limit():
             # Rate limit reached; fall back transparently
             self.quota_tracker.record_failover()
-            fb_quote = self.fallback.fetch_latest_quote(ticker, exchange)
+            fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
             fb_quote["note"] = "Twelve Data rate limit (8 req/min) active; using Yahoo Finance fallback."
             return fb_quote
 
-        symbol = self._resolve_symbol(ticker, exchange)
+        symbol = self._resolve_symbol(clean_ticker, clean_exchange)
         url = "https://api.twelvedata.com/quote"
         params = {"symbol": symbol}
         headers = {"Authorization": f"apikey {self.api_key}"}
@@ -87,14 +112,15 @@ class TwelveDataProvider(BaseMarketDataProvider):
             resp = requests.get(url, params=params, headers=headers, timeout=5)
             if resp.status_code != 200:
                 self.quota_tracker.record_failover()
-                fb_quote = self.fallback.fetch_latest_quote(ticker, exchange)
+                fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
                 fb_quote["note"] = f"Twelve Data HTTP {resp.status_code}; fallback applied."
                 return fb_quote
 
             data = resp.json()
-            # Handle Twelve Data error responses
+            # Handle Twelve Data error responses (including HTTP 200 quota errors)
             if "code" in data and data.get("status") == "error":
-                fb_quote = self.fallback.fetch_latest_quote(ticker, exchange)
+                self.quota_tracker.record_failover()
+                fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
                 err_msg = str(data.get("message", "API error")).replace(self.api_key, "***")
                 fb_quote["note"] = f"Twelve Data message: {err_msg}; fallback applied."
                 return fb_quote
@@ -105,9 +131,9 @@ class TwelveDataProvider(BaseMarketDataProvider):
             change = float(data.get("change", close_price - prev_close))
             pct_change = float(data.get("percent_change", (change / prev_close * 100) if prev_close > 0 else 0.0))
 
-            return {
-                "ticker": ticker,
-                "exchange": exchange,
+            result = {
+                "ticker": clean_ticker,
+                "exchange": clean_exchange,
                 "symbol": symbol,
                 "last_price": close_price,
                 "previous_close": prev_close,
@@ -116,15 +142,19 @@ class TwelveDataProvider(BaseMarketDataProvider):
                 "open": float(data.get("open", 0.0)) if data.get("open") else None,
                 "high": float(data.get("high", 0.0)) if data.get("high") else None,
                 "low": float(data.get("low", 0.0)) if data.get("low") else None,
-                "volume": int(data.get("volume", 0)) if data.get("volume") else None,
-                "currency": data.get("currency", SUPPORTED_EXCHANGES.get(exchange, None).currency if exchange in SUPPORTED_EXCHANGES else "USD"),
+                "volume": int(float(data["volume"])) if data.get("volume") else None,
+                "currency": data.get("currency", SUPPORTED_EXCHANGES.get(clean_exchange, None).currency if clean_exchange in SUPPORTED_EXCHANGES else "USD"),
                 "status": FEED_REALTIME,
                 "provider": self.name,
                 "timestamp": data.get("timestamp"),
             }
+            if self.quote_ttl_seconds > 0:
+                with self._lock:
+                    self._quote_cache[cache_key] = (time.monotonic(), dict(result))
+            return result
         except Exception as e:
             self.quota_tracker.record_failover()
-            fb_quote = self.fallback.fetch_latest_quote(ticker, exchange)
+            fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
             safe_err = str(e).replace(self.api_key, "***") if self.api_key else str(e)
             fb_quote["note"] = f"Twelve Data exception ({safe_err}); fallback applied."
             return fb_quote
@@ -137,7 +167,9 @@ class TwelveDataProvider(BaseMarketDataProvider):
         end_date: str,
     ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
         """Fetch historical daily OHLCV series (delegates to Yahoo Finance)."""
-        return self.fallback.fetch_historical_data(ticker, exchange, start_date, end_date)
+        return self.fallback.fetch_historical_data(
+            validate_ticker(ticker), validate_exchange(exchange), start_date, end_date
+        )
 
     def fetch_corporate_actions(
         self,
@@ -145,4 +177,6 @@ class TwelveDataProvider(BaseMarketDataProvider):
         exchange: str,
     ) -> pd.DataFrame:
         """Fetch corporate actions (dividends and splits via Yahoo Finance)."""
-        return self.fallback.fetch_corporate_actions(ticker, exchange)
+        return self.fallback.fetch_corporate_actions(
+            validate_ticker(ticker), validate_exchange(exchange)
+        )
