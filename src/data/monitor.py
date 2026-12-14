@@ -4,7 +4,9 @@ Orchestrates multi-provider quote polling, client-side TTL caching,
 exchange session state tracking, and clear data latency labeling.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import math
+import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -44,9 +46,34 @@ class MarketMonitorService:
         provider: Optional[BaseMarketDataProvider] = None,
         cache_ttl_seconds: int = 60,
     ):
+        if int(cache_ttl_seconds) < 0:
+            raise ValueError(f"cache_ttl_seconds must be >= 0, got {cache_ttl_seconds}")
         self.provider = provider or TwelveDataProvider()
-        self.cache_ttl = cache_ttl_seconds
+        self.cache_ttl = int(cache_ttl_seconds)
+        self._lock = threading.Lock()
         self._cache: Dict[Tuple[str, str], Tuple[float, MarketQuote]] = {}
+
+    def clear_cache(self) -> None:
+        """Clear all cached market quotes."""
+        with self._lock:
+            self._cache.clear()
+
+    @staticmethod
+    def _infer_exchange(ticker: str) -> str:
+        """Infer default exchange MIC from ticker suffix or INITIAL_TICKERS registry."""
+        clean_t = validate_ticker(ticker)
+        for exc, ticker_list in INITIAL_TICKERS.items():
+            if clean_t in ticker_list:
+                return exc
+        return "XKLS" if clean_t.endswith(".KL") else "XNYS"
+
+    @staticmethod
+    def _safe_float(val: object, default: float = 0.0) -> float:
+        try:
+            f = float(val)  # type: ignore[arg-type]
+            return f if math.isfinite(f) else default
+        except (TypeError, ValueError):
+            return default
 
     def get_quote(
         self,
@@ -60,28 +87,13 @@ class MarketMonitorService:
         cache_key = (clean_ticker, clean_exchange)
 
         now = time.monotonic()
-        if not force_refresh and cache_key in self._cache:
-            timestamp, cached_quote = self._cache[cache_key]
-            if now - timestamp < self.cache_ttl:
-                # Return cached quote marked with cached=True
-                return MarketQuote(
-                    ticker=cached_quote.ticker,
-                    exchange=cached_quote.exchange,
-                    exchange_name=cached_quote.exchange_name,
-                    last_price=cached_quote.last_price,
-                    previous_close=cached_quote.previous_close,
-                    change=cached_quote.change,
-                    pct_change=cached_quote.pct_change,
-                    currency=cached_quote.currency,
-                    latency_badge=cached_quote.latency_badge,
-                    session_status=cached_quote.session_status,
-                    is_market_open=cached_quote.is_market_open,
-                    local_time=cached_quote.local_time,
-                    next_event=cached_quote.next_event,
-                    provider=cached_quote.provider,
-                    cached=True,
-                    note=cached_quote.note,
-                )
+        if not force_refresh:
+            with self._lock:
+                entry = self._cache.get(cache_key)
+                if entry is not None:
+                    timestamp, cached_quote = entry
+                    if now - timestamp < self.cache_ttl:
+                        return replace(cached_quote, cached=True)
 
         # 1. Fetch quote payload from provider
         quote_data = self.provider.fetch_latest_quote(clean_ticker, clean_exchange)
@@ -97,11 +109,11 @@ class MarketMonitorService:
         else:
             next_event = sess_info.details
 
-        # Extract values with safe defaults
-        last_price = float(quote_data.get("last_price", 0.0))
-        prev_close = float(quote_data.get("previous_close", last_price))
-        change = float(quote_data.get("change", last_price - prev_close))
-        pct_change = float(quote_data.get("pct_change", 0.0))
+        # Extract values with safe finite defaults
+        last_price = self._safe_float(quote_data.get("last_price"), 0.0)
+        prev_close = self._safe_float(quote_data.get("previous_close"), last_price)
+        change = self._safe_float(quote_data.get("change"), last_price - prev_close)
+        pct_change = self._safe_float(quote_data.get("pct_change"), 0.0)
         currency = quote_data.get("currency", SUPPORTED_EXCHANGES.get(clean_exchange, None).currency if clean_exchange in SUPPORTED_EXCHANGES else "USD")
         latency_badge = quote_data.get("status", "UNKNOWN")
         provider_name = quote_data.get("provider", self.provider.name)
@@ -126,7 +138,8 @@ class MarketMonitorService:
             note=note,
         )
 
-        self._cache[cache_key] = (now, quote)
+        with self._lock:
+            self._cache[cache_key] = (time.monotonic(), quote)
         return quote
 
     def get_multi_quotes(
@@ -137,13 +150,19 @@ class MarketMonitorService:
     ) -> List[MarketQuote]:
         """Fetch quotes for multiple tickers or all configured default tickers."""
         quotes = []
-        if tickers and exchange:
+        clean_exchange = validate_exchange(exchange) if exchange else None
+
+        if tickers and clean_exchange:
             for t in tickers:
-                quotes.append(self.get_quote(t, exchange, force_refresh=force_refresh))
-        elif exchange:
-            target_tickers = INITIAL_TICKERS.get(exchange, [])
+                quotes.append(self.get_quote(t, clean_exchange, force_refresh=force_refresh))
+        elif tickers:
+            for t in tickers:
+                inferred_exc = self._infer_exchange(t)
+                quotes.append(self.get_quote(t, inferred_exc, force_refresh=force_refresh))
+        elif clean_exchange:
+            target_tickers = INITIAL_TICKERS.get(clean_exchange, [])
             for t in target_tickers:
-                quotes.append(self.get_quote(t, exchange, force_refresh=force_refresh))
+                quotes.append(self.get_quote(t, clean_exchange, force_refresh=force_refresh))
         else:
             # Query all supported exchanges
             for exc, ticker_list in INITIAL_TICKERS.items():
