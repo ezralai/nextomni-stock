@@ -30,8 +30,12 @@ class ProviderQuotaTracker:
     """Thread-safe sliding-window token tracker for external market data APIs."""
 
     def __init__(self, provider: str, max_requests_per_minute: int = 8):
-        self.provider = provider
-        self.max_requests_per_minute = max_requests_per_minute
+        if not isinstance(provider, str) or not provider.strip():
+            raise ValueError("provider must be a non-empty string.")
+        if int(max_requests_per_minute) < 1:
+            raise ValueError(f"max_requests_per_minute must be >= 1, got {max_requests_per_minute}")
+        self.provider = provider.strip()
+        self.max_requests_per_minute = int(max_requests_per_minute)
         self._timestamps: List[float] = []
         self._total_requests: int = 0
         self._failover_count: int = 0
@@ -100,9 +104,14 @@ _REGISTRY_LOCK = threading.Lock()
 
 def get_quota_tracker(provider: str, max_requests_per_minute: int = 8) -> ProviderQuotaTracker:
     """Retrieve or create singleton quota tracker for a specific provider."""
+    if not isinstance(provider, str) or not provider.strip():
+        raise ValueError("provider must be a non-empty string.")
+    if int(max_requests_per_minute) < 1:
+        raise ValueError(f"max_requests_per_minute must be >= 1, got {max_requests_per_minute}")
+    key = provider.strip()
     with _REGISTRY_LOCK:
-        if provider not in _REGISTRY:
-            _REGISTRY[provider] = ProviderQuotaTracker(
-                provider=provider, max_requests_per_minute=max_requests_per_minute
+        if key not in _REGISTRY:
+            _REGISTRY[key] = ProviderQuotaTracker(
+                provider=key, max_requests_per_minute=int(max_requests_per_minute)
             )
-        return _REGISTRY[provider]
+        return _REGISTRY[key]

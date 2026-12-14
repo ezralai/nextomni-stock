@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from src.security.validators import SecurityValidationError
+from src.security.validators import SecurityValidationError, validate_model_filepath
 
 
 PREDICTION_CORE_FIELDS = [
@@ -110,12 +110,13 @@ def generate_audit_manifest(records: List[Dict[str, Any]]) -> str:
     hashes = []
     for r in records:
         if "predicted_price" in r:
-            h = r.get("audit_hash") or compute_prediction_audit_hash(r)
+            content_h = compute_prediction_audit_hash(r)
         elif "actual_price" in r:
-            h = r.get("audit_hash") or compute_evaluation_audit_hash(r)
+            content_h = compute_evaluation_audit_hash(r)
         else:
-            h = hashlib.sha256(json.dumps(r, sort_keys=True, default=str).encode("utf-8")).hexdigest()
-        hashes.append(h)
+            content_h = hashlib.sha256(json.dumps(r, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        stored_h = str(r.get("audit_hash") or "")
+        hashes.append(f"{content_h}:{stored_h}" if stored_h else content_h)
 
     manifest_payload = "\n".join(hashes).encode("utf-8")
     return hashlib.sha256(manifest_payload).hexdigest()
@@ -149,8 +150,10 @@ def compute_receipt_hmac(
     secret_key: Optional[str] = None,
 ) -> str:
     """Compute a domain-separated HMAC-SHA256 digest for analytical/evaluation audit receipts."""
+    if not isinstance(namespace, str) or not namespace.strip():
+        raise SecurityValidationError("Receipt HMAC namespace must be a non-empty string.")
     key_bytes = _resolve_hmac_secret(secret_key)
-    message = f"{namespace}:{payload}".encode("utf-8")
+    message = f"{namespace.strip()}:{payload}".encode("utf-8")
     return hmac.new(key_bytes, message, hashlib.sha256).hexdigest()
 
 
@@ -167,7 +170,7 @@ def sign_model_artifact(
     Returns:
         Path to the generated signature file.
     """
-    path = Path(artifact_path).resolve()
+    path = validate_model_filepath(artifact_path)
     if not path.is_file():
         raise FileNotFoundError(f"Model artifact file not found: {path}")
 
@@ -195,7 +198,7 @@ def verify_model_artifact(
     """
     key_bytes = _resolve_hmac_secret(secret_key)
 
-    path = Path(artifact_path).resolve()
+    path = validate_model_filepath(artifact_path)
     if not path.is_file():
         return False
 
@@ -203,8 +206,12 @@ def verify_model_artifact(
     if not sig_path.is_file():
         return False
 
-    stored_sig = sig_path.read_text(encoding="utf-8").strip()
-    file_bytes = path.read_bytes()
+    try:
+        stored_sig = sig_path.read_text(encoding="utf-8").strip()
+        file_bytes = path.read_bytes()
+    except (OSError, UnicodeDecodeError):
+        return False
+
     computed_sig = hmac.new(key_bytes, file_bytes, hashlib.sha256).hexdigest()
 
     return hmac.compare_digest(computed_sig.lower(), stored_sig.lower())
