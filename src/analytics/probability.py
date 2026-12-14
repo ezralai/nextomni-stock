@@ -6,7 +6,7 @@ to calculate directional win probabilities P(r > 0) from point forecasts and res
 
 from dataclasses import dataclass
 import math
-from typing import Optional, Tuple
+from typing import Tuple
 
 
 @dataclass

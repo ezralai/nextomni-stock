@@ -5,10 +5,9 @@ Cornish-Fisher downside tail risk, and risk-adjusted Sharpe ratios.
 """
 
 from dataclasses import asdict, dataclass
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-import numpy as np
-import pandas as pd
 
 from src.analytics.probability import calculate_directional_probability
 from src.analytics.risk import calculate_var_cornish_fisher
@@ -66,6 +65,8 @@ def screen_asset_universe(
     """
     valid_exchange = validate_exchange(exchange) if exchange else None
     valid_family = validate_model_family(model_family)
+    if int(horizon_sessions) < 1:
+        raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
 
     stocks_df = get_all_stocks(exchange=valid_exchange, db_path=db_path)
     if stocks_df.empty:
@@ -84,7 +85,6 @@ def screen_asset_universe(
             continue
 
         sorted_obs = obs_df.sort_values("session_date", ascending=True).reset_index(drop=True)
-        latest_price = float(sorted_obs.iloc[-1][PRICE_COLUMN])
 
         # Build feature matrix
         feat_df, feat_cols = build_feature_matrix(
@@ -93,7 +93,11 @@ def screen_asset_universe(
         valid_df = feat_df.dropna(subset=feat_cols).copy().reset_index(drop=True)
         train_data = valid_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
 
-        if len(train_data) < 25:
+        if len(train_data) < 25 or valid_df.empty:
+            continue
+
+        latest_price = float(valid_df.iloc[-1][PRICE_COLUMN])
+        if not math.isfinite(latest_price) or latest_price <= 0.0:
             continue
 
         # Instantiate model family with horizon-matched purge_gap
