@@ -137,12 +137,14 @@ class ConvexEnsembleForecaster(BaseForecaster):
         self.gb_model.fit(X_df, y_arr, p_arr, fit_quantiles=fit_quantiles)
 
         if oof_residuals is not None and len(oof_residuals) > 1:
-            self.residual_std_ = max(float(np.std(oof_residuals)), 1e-4)
+            finite_oof = oof_residuals[np.isfinite(oof_residuals)]
+            self.residual_std_ = max(float(np.std(finite_oof)), 1e-4) if len(finite_oof) > 1 else 0.015
         else:
             pred_full = self.weights[0] * self.linear_model.predict(X_df, p_arr) + self.weights[1] * self.gb_model.predict(X_df, p_arr)
             pred_ret = (pred_full - p_arr) / np.maximum(p_arr, 1e-6)
             res = target_returns - pred_ret
-            self.residual_std_ = max(float(np.std(res)), 1e-4) if len(res) > 1 else 0.015
+            finite_res = res[np.isfinite(res)]
+            self.residual_std_ = max(float(np.std(finite_res)), 1e-4) if len(finite_res) > 1 else 0.015
 
         self._fitted = True
         return self
@@ -153,10 +155,12 @@ class ConvexEnsembleForecaster(BaseForecaster):
         p_origin: Union[float, np.ndarray, pd.Series],
     ) -> np.ndarray:
         """Predict prices as convex combination of linear and gradient boosting models."""
+        if not self._fitted:
+            raise RuntimeError("Model must be fitted before predict.")
         p_lin = self.linear_model.predict(X, p_origin)
         p_gb = self.gb_model.predict(X, p_origin)
         w_lin, w_gb = self.weights
-        return w_lin * p_lin + w_gb * p_gb
+        return np.maximum(0.01, w_lin * p_lin + w_gb * p_gb)
 
     def predict_interval(
         self,
@@ -165,13 +169,15 @@ class ConvexEnsembleForecaster(BaseForecaster):
         confidence_level: float = 0.80,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Predict calibrated confidence interval bounds by convex blending."""
+        if not self._fitted:
+            raise RuntimeError("Model must be fitted before predict_interval.")
         p_lin, l_lin, u_lin = self.linear_model.predict_interval(X, p_origin, confidence_level)
         p_gb, l_gb, u_gb = self.gb_model.predict_interval(X, p_origin, confidence_level)
         w_lin, w_gb = self.weights
 
-        p_blend = w_lin * p_lin + w_gb * p_gb
-        l_blend = w_lin * l_lin + w_gb * l_gb
-        u_blend = w_lin * u_lin + w_gb * u_gb
+        p_blend = np.maximum(0.01, w_lin * p_lin + w_gb * p_gb)
+        l_blend = np.minimum(p_blend, np.maximum(0.01, w_lin * l_lin + w_gb * l_gb))
+        u_blend = np.maximum(p_blend, w_lin * u_lin + w_gb * u_gb)
         return p_blend, l_blend, u_blend
 
     def get_feature_importances(self) -> Dict[str, float]:

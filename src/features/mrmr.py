@@ -12,22 +12,21 @@ References:
     gene expression data. Journal of Bioinformatics and Computational Biology, 3(2), 185-205.
 """
 
-import hashlib
 import hmac
-import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 from sklearn.feature_selection import mutual_info_regression
 
+from src.config import PRICE_COLUMN
 from src.data.db import get_observations
-from src.features.builder import ALL_FEATURE_COLUMNS, build_feature_matrix
+from src.features.builder import build_feature_matrix
 from src.security.audit import compute_receipt_hmac
-from src.security.validators import assert_finite_number, validate_ticker
+from src.security.validators import validate_ticker
 
 
 @dataclass
@@ -129,16 +128,19 @@ def select_mrmr_features(
     sample_size = len(X)
 
     # 1. Compute Mutual Information Relevance: I(f_i; y)
-    X_vals = np.nan_to_num(X.values, nan=0.0, posinf=0.0, neginf=0.0)
-    y_vals = np.nan_to_num(np.asarray(y, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+    X_vals = np.nan_to_num(np.asarray(X.values, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+    y_vals = np.nan_to_num(np.asarray(y, dtype=float).ravel(), nan=0.0, posinf=0.0, neginf=0.0)
+    if len(y_vals) != len(X_vals):
+        raise ValueError(f"Feature matrix rows ({len(X_vals)}) must match target length ({len(y_vals)}).")
 
     raw_mi = mutual_info_regression(X_vals, y_vals, random_state=random_state)
     # Ensure non-negative
     raw_mi = np.maximum(raw_mi, 0.0)
     relevance_map = {candidate_cols[i]: float(raw_mi[i]) for i in range(num_candidates)}
 
-    # 2. Pairwise Absolute Correlation Matrix as Redundancy Proxy: |corr(f_i, f_j)|
-    corr_df = X.corr(method="pearson").abs().fillna(0.0)
+    # 2. Pairwise Absolute Correlation Matrix on sanitized finite features: |corr(f_i, f_j)|
+    clean_X_df = pd.DataFrame(X_vals, columns=candidate_cols)
+    corr_df = clean_X_df.corr(method="pearson").abs().fillna(0.0)
     np.fill_diagonal(corr_df.values, 1.0)
 
     # Calculate baseline mean candidate correlation (upper triangle off-diagonal)
@@ -296,8 +298,9 @@ def evaluate_mrmr_profile(
     candidate_cols = [c for c in cols if c in feat_df.columns]
     X = feat_df[candidate_cols]
 
-    # Target: expected percentage return r_{t+k} = (P_{t+k} - P_t) / P_t
-    p_t = feat_df["close"].values
+    # Target: expected percentage return r_{t+k} = (P_{t+k} - P_t) / P_t using canonical PRICE_COLUMN
+    origin_col = PRICE_COLUMN if PRICE_COLUMN in feat_df.columns else "close"
+    p_t = feat_df[origin_col].values
     p_tk = feat_df["target_price"].values
     y = (p_tk - p_t) / np.maximum(p_t, 1e-8)
 
