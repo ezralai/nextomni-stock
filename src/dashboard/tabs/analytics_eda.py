@@ -1,6 +1,7 @@
 """Stock Analytics & EDA tab for NextOmni Stock dashboard."""
 
 from datetime import datetime, timedelta
+import math
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 import pandas as pd
@@ -54,6 +55,13 @@ def render_analytics_eda_tab(
                 st.rerun()
     else:
         df_ind, stats = compute_stock_analytics(df_obs)
+        df_eda = df_obs
+        hist_df = df_obs
+        df = df_obs
+        prices = df_obs[PRICE_COLUMN] if PRICE_COLUMN in df_obs.columns else pd.Series(dtype=float)
+        ticker = selected_ticker
+        symbol = selected_ticker
+        ticker_input = selected_ticker
 
         from src.analytics.regime import detect_market_regime
         if len(df_obs) >= 20:

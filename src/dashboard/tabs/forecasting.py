@@ -1,29 +1,47 @@
 """Multi-Horizon Forecasting tab for NextOmni Stock dashboard."""
 
-from datetime import datetime, timedelta
-from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Tuple
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.analytics.eda import compute_stock_analytics
-from src.config import (
-    FEED_DELAYED,
-    FEED_EOD,
-    FEED_REALTIME,
-    INITIAL_TICKERS,
-    PRICE_COLUMN,
-    PROJECT_ROOT,
-    SUPPORTED_EXCHANGES,
-    SUPPORTED_HORIZONS,
-)
-from src.data.db import get_connection, get_observations, get_predictions, init_db
-from src.data.monitor import MarketMonitorService, MarketQuote
-from src.data.pipeline import DataPipeline
-from src.data.session_status import ExchangeSessionEngine
+from src.config import PRICE_COLUMN, PROJECT_ROOT
+from src.data.monitor import MarketQuote
 from src.evaluation.tracker import PredictionTracker
 from src.models.multi_horizon import MultiHorizonForecaster
+
+
+@st.cache_data(ttl=120)
+def _cached_multi_horizon_forecasts(
+    ticker: str,
+    exchange: str,
+    model_family: str,
+    obs_count: int,
+    latest_session: str,
+    df_obs: pd.DataFrame,
+    confidence_level: float = 0.80,
+) -> Tuple[Dict[str, Any], bool]:
+    """Load (or fit & persist) multi-horizon models and cache predictions across Streamlit reruns."""
+    models_dir = PROJECT_ROOT / "models"
+    forecaster = MultiHorizonForecaster(model_family=model_family)
+    model_loaded = False
+    try:
+        loaded = MultiHorizonForecaster.load_models(models_dir, ticker)
+        if loaded.model_family == model_family:
+            forecaster = loaded
+            model_loaded = True
+    except Exception:
+        model_loaded = False
+
+    if not model_loaded:
+        forecaster = MultiHorizonForecaster(model_family=model_family)
+        forecaster.fit(df_obs)
+        forecaster.save_models(models_dir, ticker)
+
+    forecasts = forecaster.predict_all_horizons(
+        df_obs, ticker, exchange, confidence_level=confidence_level
+    )
+    return forecasts, model_loaded
 
 
 def render_forecasting_tab(
@@ -44,29 +62,21 @@ def render_forecasting_tab(
     if df_obs.empty:
         st.warning(f"Please synchronize historical data for {selected_ticker} before generating forecasts.")
     else:
-        # Load or fit multi-horizon model
-        models_dir = PROJECT_ROOT / "models"
-        forecaster = MultiHorizonForecaster(model_family=selected_model_family)
-        model_loaded = False
-        try:
-            forecaster = MultiHorizonForecaster.load_models(models_dir, selected_ticker)
-            if forecaster.model_family == selected_model_family:
-                model_loaded = True
-        except Exception:
-            model_loaded = False
-
-        if not model_loaded:
-            st.info(f"Trained {selected_model_family} model artifact not found for {selected_ticker}. Training on latest historical sessions...")
-            with st.spinner(f"Training Multi-Horizon {selected_model_family} Models (1, 5, 21 sessions)..."):
-                forecaster = MultiHorizonForecaster(model_family=selected_model_family)
-                forecaster.fit(df_obs)
-                forecaster.save_models(models_dir, selected_ticker)
-                st.success("Models trained and artifacts saved!")
-
-        # Generate future forecasts with 80% prediction interval
-        forecasts = forecaster.predict_all_horizons(df_obs, selected_ticker, selected_exchange, confidence_level=0.80)
         latest_price = float(df_obs.iloc[-1][PRICE_COLUMN])
         latest_date = str(df_obs.iloc[-1]["session_date"])
+
+        with st.spinner(f"Loading/evaluating Multi-Horizon {selected_model_family} forecasts..."):
+            forecasts, model_loaded = _cached_multi_horizon_forecasts(
+                selected_ticker,
+                selected_exchange,
+                selected_model_family,
+                len(df_obs),
+                latest_date,
+                df_obs,
+                confidence_level=0.80,
+            )
+        if not model_loaded:
+            st.success(f"Trained and saved {selected_model_family} model artifacts for {selected_ticker}.")
 
         st.markdown(f"**Origin Session Date:** `{latest_date}` | **Origin Price:** `{latest_price:.2f} {exchange_cfg.currency}` | **Model:** `{selected_model_family}`")
 
