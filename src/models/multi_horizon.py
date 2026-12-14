@@ -35,6 +35,7 @@ from src.models.base_model import BaseForecaster
 from src.models.ensemble import ConvexEnsembleForecaster
 from src.models.gb_model import GradientBoostingForecaster
 from src.models.linear_model import LinearRegressionForecaster
+from src.models.splitter import align_forecasting_target
 from src.models.stacking import StackingForecaster
 from src.security.audit import sign_model_artifact, verify_model_artifact
 from src.security.validators import validate_model_family, validate_ticker
@@ -161,12 +162,15 @@ class MultiHorizonForecaster:
 
     def fit(self, df: pd.DataFrame) -> "MultiHorizonForecaster":
         """Fit separate direct models for 1-session, 5-session, and 21-session horizons."""
+        base_feature_df, feat_cols = build_feature_matrix(
+            df,
+            include_target=False,
+            include_microstructure=self.include_microstructure,
+        )
+
         for h_key, h_sessions in self.horizons_map.items():
-            feature_df, feat_cols = build_feature_matrix(
-                df,
-                include_target=True,
-                horizon_sessions=h_sessions,
-                include_microstructure=self.include_microstructure,
+            feature_df = align_forecasting_target(
+                base_feature_df, horizon_sessions=h_sessions, price_col=PRICE_COLUMN
             )
             trainable = feature_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
 
@@ -174,7 +178,6 @@ class MultiHorizonForecaster:
                 raise ValueError(
                     f"Insufficient observations ({len(trainable)}) to train horizon {h_key}."
                 )
-
 
             self.models[h_key].fit(
                 X=trainable[feat_cols],
@@ -348,14 +351,16 @@ class MultiHorizonForecaster:
         if step_size < 1:
             raise ValueError(f"step_size must be >= 1, got {step_size}.")
 
+        base_feature_df, feat_cols = build_feature_matrix(
+            df,
+            include_target=False,
+            include_microstructure=self.include_microstructure,
+        )
         results = {}
 
         for h_key, h_sessions in self.horizons_map.items():
-            feature_df, feat_cols = build_feature_matrix(
-                df,
-                include_target=True,
-                horizon_sessions=h_sessions,
-                include_microstructure=self.include_microstructure,
+            feature_df = align_forecasting_target(
+                base_feature_df, horizon_sessions=h_sessions, price_col=PRICE_COLUMN
             )
             valid_df = feature_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
 
@@ -370,6 +375,10 @@ class MultiHorizonForecaster:
                     f"({first_test_idx}) on {h_key}."
                 )
 
+            X_all = valid_df[feat_cols]
+            y_all = valid_df["target_price"].to_numpy(dtype=float)
+            p_all = valid_df[PRICE_COLUMN].to_numpy(dtype=float)
+
             actual_origins = []
             actual_targets = []
             model_preds = []
@@ -377,21 +386,19 @@ class MultiHorizonForecaster:
 
             for t in range(first_test_idx, len(valid_df), step_size):
                 train_end = t - purge_gap
-                train_part = valid_df.iloc[:train_end]
-                test_r = valid_df.iloc[t]
 
                 forecaster = self._create_forecaster(horizon_key=h_key)
                 forecaster.fit(
-                    X=train_part[feat_cols],
-                    y_target_price=train_part["target_price"],
-                    p_origin=train_part[PRICE_COLUMN],
+                    X=X_all.iloc[:train_end],
+                    y_target_price=y_all[:train_end],
+                    p_origin=p_all[:train_end],
                     fit_quantiles=False,
                 )
 
-                p_orig = float(test_r[PRICE_COLUMN])
-                p_actual = float(test_r["target_price"])
+                p_orig = float(p_all[t])
+                p_actual = float(y_all[t])
                 p_pred = float(
-                    forecaster.predict(X=test_r[feat_cols].to_frame().T, p_origin=p_orig)[0]
+                    forecaster.predict(X=X_all.iloc[t : t + 1], p_origin=p_orig)[0]
                 )
 
                 actual_origins.append(p_orig)
