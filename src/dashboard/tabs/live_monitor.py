@@ -1,29 +1,13 @@
 """Live Market Monitor tab for NextOmni Stock dashboard."""
 
-from datetime import datetime, timedelta
-from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, List
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.analytics.eda import compute_stock_analytics
-from src.config import (
-    FEED_DELAYED,
-    FEED_EOD,
-    FEED_REALTIME,
-    INITIAL_TICKERS,
-    PRICE_COLUMN,
-    PROJECT_ROOT,
-    SUPPORTED_EXCHANGES,
-    SUPPORTED_HORIZONS,
-)
-from src.data.db import get_connection, get_observations, get_predictions, init_db
-from src.data.monitor import MarketMonitorService, MarketQuote
-from src.data.pipeline import DataPipeline
+from src.data.monitor import MarketQuote
 from src.data.session_status import ExchangeSessionEngine
-from src.evaluation.tracker import PredictionTracker
-from src.models.multi_horizon import MultiHorizonForecaster
 
 
 def render_live_monitor_tab(
@@ -114,7 +98,12 @@ def render_live_monitor_tab(
         with col_sc1:
             sc_horizon = st.selectbox("Screener Horizon", [1, 5, 21], index=1, format_func=lambda h: f"{h} Session(s)", key="sc_h")
         with col_sc2:
-            sc_model = st.selectbox("Screener Model Family", ["ensemble", "linear", "gradient_boosting"], index=0, key="sc_m")
+            sc_model = st.selectbox(
+                "Screener Model Family",
+                ["stacking", "adaptive_ensemble", "ensemble", "linear", "gradient_boosting"],
+                index=2,
+                key="sc_m",
+            )
 
         if st.button("🔍 Scan & Rank Asset Universe", use_container_width=True):
             with st.spinner("Screening cross-sectional asset universe..."):

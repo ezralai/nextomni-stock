@@ -1,29 +1,17 @@
 """Prediction Audit Log tab for NextOmni Stock dashboard."""
 
-from datetime import datetime, timedelta
-from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, List
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
-from src.analytics.eda import compute_stock_analytics
-from src.config import (
-    FEED_DELAYED,
-    FEED_EOD,
-    FEED_REALTIME,
-    INITIAL_TICKERS,
-    PRICE_COLUMN,
-    PROJECT_ROOT,
-    SUPPORTED_EXCHANGES,
-    SUPPORTED_HORIZONS,
-)
-from src.data.db import get_connection, get_observations, get_predictions, init_db
-from src.data.monitor import MarketMonitorService, MarketQuote
-from src.data.pipeline import DataPipeline
-from src.data.session_status import ExchangeSessionEngine
-from src.evaluation.tracker import PredictionTracker
-from src.models.multi_horizon import MultiHorizonForecaster
+from src.data.monitor import MarketQuote
+
+
+@st.cache_data(ttl=30)
+def _cached_system_health_audit():
+    """Cache system health audit for 30s to avoid full DB/HMAC scans on every widget rerun."""
+    from src.security.health import run_system_health_audit
+    return run_system_health_audit()
 
 
 def render_audit_log_tab(
@@ -43,10 +31,9 @@ def render_audit_log_tab(
 
     # Cryptographic Audit Verification & Database Backup Box
     with st.expander("🛡️ Unified Cryptographic Security & Health Pre-Flight Audit", expanded=True):
-        from src.data.db import backup_database, verify_database_integrity
-        from src.security.health import run_system_health_audit
+        from src.data.db import backup_database
 
-        health_rec = run_system_health_audit()
+        health_rec = _cached_system_health_audit()
 
         col_h1, col_h2, col_h3, col_h4 = st.columns(4)
         col_h1.metric("Database B-Trees", health_rec.database_integrity)
@@ -75,12 +62,14 @@ def render_audit_log_tab(
             if st.button("📦 Create Atomic Database Backup", use_container_width=True):
                 with st.spinner("Executing non-blocking online SQLite backup..."):
                     bk_path = backup_database()
+                    st.cache_data.clear()
                     st.success(f"Snapshot created: `{bk_path.name}` ({bk_path.stat().st_size} bytes)")
         with col_bk2:
             if st.button("🧹 Vacuum Database & Compact Storage", use_container_width=True):
                 with st.spinner("Defragmenting B-trees and reclaiming disk pages..."):
                     from src.data.db import vacuum_database
                     v_res = vacuum_database()
+                    st.cache_data.clear()
                     st.success(f"Compacted! Reclaimed {v_res['bytes_reclaimed']} bytes. Integrity: {v_res['integrity']}.")
 
     # Action: Reconcile Pending Button

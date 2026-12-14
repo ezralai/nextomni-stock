@@ -1,29 +1,27 @@
 """Model Performance & Walk-Forward Validation tab."""
 
-from datetime import datetime, timedelta
-from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+import math
+from typing import Any, Callable, Dict, List
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.analytics.eda import compute_stock_analytics
-from src.config import (
-    FEED_DELAYED,
-    FEED_EOD,
-    FEED_REALTIME,
-    INITIAL_TICKERS,
-    PRICE_COLUMN,
-    PROJECT_ROOT,
-    SUPPORTED_EXCHANGES,
-    SUPPORTED_HORIZONS,
-)
-from src.data.db import get_connection, get_observations, get_predictions, init_db
-from src.data.monitor import MarketMonitorService, MarketQuote
-from src.data.pipeline import DataPipeline
-from src.data.session_status import ExchangeSessionEngine
-from src.evaluation.tracker import PredictionTracker
+from src.config import PRICE_COLUMN
+from src.data.monitor import MarketQuote
 from src.models.multi_horizon import MultiHorizonForecaster
+
+
+@st.cache_data(ttl=120)
+def _cached_walk_forward_summary(
+    ticker: str,
+    model_family: str,
+    obs_count: int,
+    latest_session: str,
+    df_obs: pd.DataFrame,
+) -> Dict[str, Any]:
+    """Cache walk-forward validation across reruns for the same ticker/model/data snapshot."""
+    forecaster = MultiHorizonForecaster(model_family=model_family)
+    return forecaster.evaluate_walk_forward_all(df_obs, min_train_sessions=120)
 
 
 def render_model_performance_tab(
@@ -45,9 +43,15 @@ def render_model_performance_tab(
     if df_obs.empty:
         st.warning(f"No historical observations available for {selected_ticker}.")
     else:
-        forecaster = MultiHorizonForecaster(model_family=selected_model_family)
+        latest_session = str(df_obs["session_date"].iloc[-1]) if "session_date" in df_obs.columns else ""
         with st.spinner(f"Computing Walk-Forward Validation metrics ({selected_model_family})..."):
-            validation_summary = forecaster.evaluate_walk_forward_all(df_obs, min_train_sessions=120)
+            validation_summary = _cached_walk_forward_summary(
+                selected_ticker,
+                selected_model_family,
+                len(df_obs),
+                latest_session,
+                df_obs,
+            )
 
         # Performance Comparison Table
         st.subheader(f"Walk-Forward Validation Summary ({selected_model_family})")
@@ -72,8 +76,7 @@ def render_model_performance_tab(
 
         # Conformal Prediction & Interval Calibration Box
         from src.analytics.calibration import evaluate_interval_calibration
-        from src.data.db import get_predictions
-        evaluated_preds = get_predictions(ticker=selected_ticker, status="EVALUATED")
+        evaluated_preds = load_predictions_data(status="EVALUATED", ticker=selected_ticker)
         if not evaluated_preds.empty:
             calib_rec = evaluate_interval_calibration(evaluated_preds, confidence_level=0.80)
             if calib_rec.sample_size >= 5:
