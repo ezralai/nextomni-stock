@@ -283,7 +283,7 @@ def persist_as_record(
     if not isinstance(receipt, CarrWuVRPReceipt):
         return False
 
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     conn = sqlite3.connect(db_path)
     try:
         cursor = conn.cursor()

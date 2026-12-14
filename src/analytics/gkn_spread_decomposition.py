@@ -253,7 +253,7 @@ def persist_gkn_record(
     db_path: str = "data/nextomni_stock.db",
 ) -> bool:
     """Persist GKN spread decomposition receipt in SQLite with foreign keys & HMAC."""
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute(
