@@ -34,7 +34,16 @@ class ConvexEnsembleForecaster(BaseForecaster):
         self.linear_model = linear_forecaster or LinearRegressionForecaster(model_version=model_version)
         self.gb_model = gb_forecaster or GradientBoostingForecaster(model_version=model_version)
         # (w_linear, w_gradient_boosting)
-        self.weights: Tuple[float, float] = weights if weights is not None else (0.5, 0.5)
+        if weights is not None:
+            if len(weights) != 2:
+                raise ValueError(f"weights must be a 2-tuple (w_linear, w_gb), got {weights}.")
+            w0, w1 = float(weights[0]), float(weights[1])
+            if not (np.isfinite(w0) and np.isfinite(w1)) or w0 < 0.0 or w1 < 0.0 or (w0 + w1) <= 0.0:
+                raise ValueError(f"weights must be finite, non-negative, and sum to > 0, got {weights}.")
+            w_sum = w0 + w1
+            self.weights = (w0 / w_sum, w1 / w_sum)
+        else:
+            self.weights = (0.5, 0.5)
         self.n_splits = max(2, int(n_splits))
         self.purge_gap = max(0, int(purge_gap))
         self.residual_std_: float = 0.015
@@ -54,9 +63,28 @@ class ConvexEnsembleForecaster(BaseForecaster):
     ) -> "ConvexEnsembleForecaster":
         """Fit ensemble by estimating purged chronological OOF meta-weights in return space."""
         X_df = pd.DataFrame(X).copy().reset_index(drop=True)
-        y_arr = np.asarray(y_target_price, dtype=float)
-        p_arr = np.asarray(p_origin, dtype=float)
+        y_arr = np.asarray(y_target_price, dtype=float).ravel()
+        p_raw = np.asarray(p_origin, dtype=float)
         n_samples = len(X_df)
+        if n_samples == 0:
+            raise ValueError("Cannot fit ConvexEnsembleForecaster on an empty dataset.")
+        if p_raw.ndim == 0:
+            p_arr = np.full(n_samples, float(p_raw), dtype=float)
+        else:
+            p_arr = p_raw.ravel()
+        if len(y_arr) != n_samples or len(p_arr) != n_samples:
+            raise ValueError(
+                f"Mismatched lengths in fit(): len(X)={n_samples}, len(y)={len(y_arr)}, len(p_origin)={len(p_arr)}."
+            )
+
+        valid_rows = np.isfinite(y_arr) & np.isfinite(p_arr) & (p_arr > 0.0)
+        if not np.all(valid_rows):
+            X_df = X_df.loc[valid_rows].reset_index(drop=True)
+            y_arr = y_arr[valid_rows]
+            p_arr = p_arr[valid_rows]
+            n_samples = len(X_df)
+        if n_samples == 0:
+            raise ValueError("No valid finite training observations with positive p_origin.")
 
         target_returns = (y_arr - p_arr) / np.maximum(p_arr, 1e-6)
         eff_purge = self.purge_gap if purge_gap is None else max(0, int(purge_gap))
@@ -182,6 +210,8 @@ class ConvexEnsembleForecaster(BaseForecaster):
 
     def get_feature_importances(self) -> Dict[str, float]:
         """Combine quantitative feature signals across submodels according to meta-weights."""
+        if not self._fitted:
+            raise RuntimeError("Model must be fitted before calling get_feature_importances.")
         w_lin, w_gb = self.weights
         lin_imp = self.linear_model.get_coefficients()
         gb_imp = self.gb_model.get_feature_importances()

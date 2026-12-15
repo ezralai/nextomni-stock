@@ -35,8 +35,12 @@ class StackingForecaster(BaseForecaster):
         super().__init__(model_version=model_version)
         self.linear_model = linear_forecaster or LinearRegressionForecaster(model_version=model_version)
         self.gb_model = gb_forecaster or GradientBoostingForecaster(model_version=model_version)
-        self.n_splits = n_splits
-        self.min_fold_size = min_fold_size
+        if n_splits < 1:
+            raise ValueError(f"n_splits must be >= 1, got {n_splits}.")
+        if min_fold_size < 1:
+            raise ValueError(f"min_fold_size must be >= 1, got {min_fold_size}.")
+        self.n_splits = int(n_splits)
+        self.min_fold_size = int(min_fold_size)
         self.purge_gap = max(0, int(purge_gap))
         self.weights: Tuple[float, float] = (0.50, 0.50)
         self.oof_rmse: Optional[float] = None
@@ -73,9 +77,15 @@ class StackingForecaster(BaseForecaster):
         min_{beta} || y_oof - Z_oof @ beta ||_2^2
         s.t. beta_m >= 0, sum(beta_m) == 1.
         """
+        valid_mask = np.all(np.isfinite(Z_oof), axis=1) & np.isfinite(y_oof)
+        if not np.any(valid_mask):
+            return 0.50, 0.50
+        Z_clean = Z_oof[valid_mask]
+        y_clean = y_oof[valid_mask]
+
         def objective(w: np.ndarray) -> float:
-            pred = Z_oof @ w
-            return float(np.sum((y_oof - pred) ** 2))
+            pred = Z_clean @ w
+            return float(np.sum((y_clean - pred) ** 2))
 
         init_weights = np.array([0.50, 0.50], dtype=float)
         bounds = [(0.0, 1.0), (0.0, 1.0)]
@@ -109,9 +119,28 @@ class StackingForecaster(BaseForecaster):
     ) -> "StackingForecaster":
         """Generate purged out-of-fold temporal CV matrix, optimize meta-weights, and fit base models."""
         X_df = pd.DataFrame(X).copy().reset_index(drop=True)
-        y_arr = np.asarray(y_target_price, dtype=float)
-        p_arr = np.asarray(p_origin, dtype=float)
+        y_arr = np.asarray(y_target_price, dtype=float).ravel()
+        p_raw = np.asarray(p_origin, dtype=float)
         n = len(X_df)
+        if n == 0:
+            raise ValueError("Cannot fit StackingForecaster on an empty dataset.")
+        if p_raw.ndim == 0:
+            p_arr = np.full(n, float(p_raw), dtype=float)
+        else:
+            p_arr = p_raw.ravel()
+        if len(y_arr) != n or len(p_arr) != n:
+            raise ValueError(
+                f"Mismatched lengths in fit(): len(X)={n}, len(y)={len(y_arr)}, len(p_origin)={len(p_arr)}."
+            )
+
+        valid_rows = np.isfinite(y_arr) & np.isfinite(p_arr) & (p_arr > 0.0)
+        if not np.all(valid_rows):
+            X_df = X_df.loc[valid_rows].reset_index(drop=True)
+            y_arr = y_arr[valid_rows]
+            p_arr = p_arr[valid_rows]
+            n = len(X_df)
+        if n == 0:
+            raise ValueError("No valid finite training observations with positive p_origin.")
 
         # Convert price target to percentage returns
         target_returns = (y_arr - p_arr) / np.maximum(p_arr, 1e-6)
@@ -224,6 +253,8 @@ class StackingForecaster(BaseForecaster):
 
     def get_feature_importances(self) -> Dict[str, float]:
         """Combine quantitative feature signals across submodels according to learned meta-weights."""
+        if not self._fitted:
+            raise RuntimeError("Model must be fitted before calling get_feature_importances.")
         w_lin, w_gb = self.weights
         lin_imp = self.linear_model.get_coefficients()
         gb_imp = self.gb_model.get_feature_importances()
@@ -269,6 +300,8 @@ class StackingForecaster(BaseForecaster):
             "model_version": self.model_version,
             "weights": self.weights,
             "oof_rmse": self.oof_rmse,
+            "n_splits": self.n_splits,
+            "min_fold_size": self.min_fold_size,
             "purge_gap": self.purge_gap,
             "residual_std": getattr(self, "residual_std_", 0.015),
             "linear_model": self.linear_model,
@@ -299,6 +332,8 @@ class StackingForecaster(BaseForecaster):
         instance = cls(
             linear_forecaster=payload.get("linear_model"),
             gb_forecaster=payload.get("gb_model"),
+            n_splits=payload.get("n_splits", 4),
+            min_fold_size=payload.get("min_fold_size", 30),
             purge_gap=payload.get("purge_gap", 0),
             model_version=payload.get("model_version", "1.0.0"),
         )
