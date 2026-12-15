@@ -76,16 +76,25 @@ def build_feature_matrix(
             f"DataFrame must contain at least 25 sessions to construct 21-session rolling features. Got {len(df)}."
         )
 
+    required_cols = {"session_date", price_col, "volume"}
+    missing_cols = sorted(required_cols - set(df.columns))
+    if missing_cols:
+        raise ValueError(f"DataFrame missing required columns for feature construction: {missing_cols}")
+
     data = df.copy()
     data = data.sort_values("session_date", ascending=True).reset_index(drop=True)
 
+    # Coerce numeric price and volume and neutralize +/-inf so EWM/rolling windows are never poisoned
+    data[price_col] = pd.to_numeric(data[price_col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    data["volume"] = pd.to_numeric(data["volume"], errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0)
+
     # Base daily returns
-    daily_returns = data[price_col].pct_change()
+    daily_returns = data[price_col].pct_change(fill_method=None)
 
     # 1. Lagged returns
     data["lag_return_1"] = daily_returns
     data["lag_return_2"] = daily_returns.shift(1)
-    data["lag_return_5"] = data[price_col].pct_change(periods=5)
+    data["lag_return_5"] = data[price_col].pct_change(periods=5, fill_method=None)
 
     # 2. Moving average ratios (measures momentum and mean-reversion stretch)
     sma_5 = data[price_col].rolling(window=5, min_periods=5).mean()
@@ -157,7 +166,7 @@ def build_feature_matrix(
             data, horizon_sessions=horizon_sessions, price_col=price_col
         )
 
-    active_columns = ALL_FEATURE_COLUMNS if include_microstructure else FEATURE_COLUMNS
+    active_columns = list(ALL_FEATURE_COLUMNS if include_microstructure else FEATURE_COLUMNS)
 
     # Sanitize any non-finite (+/-inf) entries before dropping incomplete warm-up/corrupt rows
     data[active_columns] = data[active_columns].replace([np.inf, -np.inf], np.nan)

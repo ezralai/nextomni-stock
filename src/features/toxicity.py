@@ -52,15 +52,21 @@ def classify_bulk_volume(
     Returns:
         Tuple of (buyer_volumes, seller_volumes, flow_imbalances).
     """
+    if window < 1:
+        raise ValueError(f"BVC window must be >= 1, got {window}.")
+
     p_series = pd.Series(prices, dtype=float).reset_index(drop=True)
     v_series = pd.Series(volumes, dtype=float).reset_index(drop=True)
 
     n = len(p_series)
-    if n == 0 or len(v_series) == 0:
+    if n == 0 and len(v_series) == 0:
         return pd.Series(dtype=float), pd.Series(dtype=float), pd.Series(dtype=float)
+    if n != len(v_series):
+        raise ValueError(f"prices and volumes must have equal length, got {n} and {len(v_series)}.")
 
-    # Calculate price change returns (sanitize any +/-inf from zero-price bars)
-    returns = p_series.pct_change().replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    # Calculate price change returns (sanitize any +/-inf from zero-price or corrupt bars)
+    p_clean = p_series.replace([np.inf, -np.inf], np.nan)
+    returns = p_clean.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
     # Strictly causal rolling volatility: warm-up uses causal expanding std (never full-series std)
     min_w = max(3, min(window, 5))
@@ -75,8 +81,8 @@ def classify_bulk_volume(
     # Probability of buyer initiation via standard normal CDF Phi(z)
     p_buyer = pd.Series(stats.norm.cdf(z_scores.values), index=p_series.index)
 
-    # Zero-volume guard: preserve exact volume conservation
-    clean_v = v_series.clip(lower=0.0).fillna(0.0)
+    # Zero-volume & non-finite guard: preserve exact volume conservation
+    clean_v = v_series.replace([np.inf, -np.inf], np.nan).clip(lower=0.0).fillna(0.0)
     v_buyer = clean_v * p_buyer
     v_seller = clean_v * (1.0 - p_buyer)
     imbalance = (v_buyer - v_seller).abs()
@@ -106,7 +112,13 @@ def calculate_vpin_series(
     if imbalance.empty:
         return pd.Series(dtype=float)
 
-    v_total = pd.Series(volumes, dtype=float).clip(lower=0.0).fillna(0.0)
+    v_total = (
+        pd.Series(volumes, dtype=float)
+        .reset_index(drop=True)
+        .replace([np.inf, -np.inf], np.nan)
+        .clip(lower=0.0)
+        .fillna(0.0)
+    )
     min_w = max(3, min(window, 5))
 
     rolling_imbalance = imbalance.rolling(window=window, min_periods=min_w).sum()
@@ -135,6 +147,9 @@ def evaluate_flow_toxicity(
     Returns:
         ToxicityReceipt summarizing VPIN and flow imbalance metrics.
     """
+    if window < 1:
+        raise ValueError(f"VPIN window must be >= 1, got {window}.")
+
     if df.empty or len(df) < 5:
         return ToxicityReceipt(
             ticker=ticker,
@@ -149,15 +164,18 @@ def evaluate_flow_toxicity(
             summary=f"Insufficient observations (n={len(df)} < 5) to compute order flow toxicity.",
         )
 
-    clean_df = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
+    clean_df = df.copy()
+    if "session_date" in clean_df.columns:
+        clean_df = clean_df.sort_values("session_date", ascending=True)
+    clean_df = clean_df.reset_index(drop=True)
     p_col = price_col if price_col in clean_df.columns else "close"
     if p_col not in clean_df.columns:
-        p_col = clean_df.columns[1]
+        p_col = clean_df.columns[1] if len(clean_df.columns) > 1 else clean_df.columns[0]
 
     v_col = "volume" if "volume" in clean_df.columns else clean_df.columns[-1]
 
-    prices = pd.to_numeric(clean_df[p_col], errors="coerce").ffill().values
-    volumes = pd.to_numeric(clean_df[v_col], errors="coerce").fillna(0.0).values
+    prices = pd.to_numeric(clean_df[p_col], errors="coerce").replace([np.inf, -np.inf], np.nan).ffill().values
+    volumes = pd.to_numeric(clean_df[v_col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0).values
     n = len(prices)
 
     v_b, v_s, imb = classify_bulk_volume(prices, volumes, window=window)
