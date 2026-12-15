@@ -3,6 +3,7 @@
 Retrieves historical OHLCV, dividends, and stock splits for NYSE and Bursa Malaysia.
 """
 
+import math
 import threading
 import time
 from typing import Any, Dict, Tuple
@@ -27,12 +28,14 @@ class YahooFinanceProvider(BaseMarketDataProvider):
         self._lock = threading.Lock()
         self._quote_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
         self._history_cache: Dict[Tuple[str, str, str, str], Tuple[float, pd.DataFrame, Dict[str, Any]]] = {}
+        self._actions_cache: Dict[Tuple[str, str], Tuple[float, pd.DataFrame]] = {}
 
     def clear_cache(self) -> None:
         """Clear in-memory TTL caches."""
         with self._lock:
             self._quote_cache.clear()
             self._history_cache.clear()
+            self._actions_cache.clear()
 
     @property
     def name(self) -> str:
@@ -57,6 +60,8 @@ class YahooFinanceProvider(BaseMarketDataProvider):
         clean_exchange = validate_exchange(exchange)
         clean_start = validate_session_date(start_date)
         clean_end = validate_session_date(end_date)
+        if clean_start > clean_end:
+            raise ValueError(f"start_date ({clean_start}) cannot be after end_date ({clean_end}).")
 
         cache_key = (clean_ticker, clean_exchange, clean_start, clean_end)
         now = time.monotonic()
@@ -143,8 +148,19 @@ class YahooFinanceProvider(BaseMarketDataProvider):
         ticker: str,
         exchange: str,
     ) -> pd.DataFrame:
-        """Fetch historical dividends and stock splits."""
-        symbol = self._resolve_symbol(ticker, exchange)
+        """Fetch historical dividends and stock splits with validation and TTL caching."""
+        clean_ticker = validate_ticker(ticker)
+        clean_exchange = validate_exchange(exchange)
+        cache_key = (clean_ticker, clean_exchange)
+
+        now = time.monotonic()
+        if self.history_ttl_seconds > 0:
+            with self._lock:
+                cached = self._actions_cache.get(cache_key)
+                if cached is not None and (now - cached[0]) < self.history_ttl_seconds:
+                    return cached[1].copy()
+
+        symbol = self._resolve_symbol(clean_ticker, clean_exchange)
         yf_ticker = yf.Ticker(symbol)
 
         records = []
@@ -153,26 +169,37 @@ class YahooFinanceProvider(BaseMarketDataProvider):
             dividends = yf_ticker.dividends
             if dividends is not None and not dividends.empty:
                 for dt, val in dividends.items():
+                    f_val = float(val)
+                    if not math.isfinite(f_val):
+                        continue
                     date_str = pd.to_datetime(dt).strftime("%Y-%m-%d")
                     records.append(
-                        {"action_date": date_str, "action_type": "DIVIDEND", "value": float(val)}
+                        {"action_date": date_str, "action_type": "DIVIDEND", "value": f_val}
                     )
 
             # Splits
             splits = yf_ticker.splits
             if splits is not None and not splits.empty:
                 for dt, val in splits.items():
+                    f_val = float(val)
+                    if not math.isfinite(f_val):
+                        continue
                     date_str = pd.to_datetime(dt).strftime("%Y-%m-%d")
                     records.append(
-                        {"action_date": date_str, "action_type": "SPLIT", "value": float(val)}
+                        {"action_date": date_str, "action_type": "SPLIT", "value": f_val}
                     )
         except Exception:
             pass
 
         if not records:
-            return pd.DataFrame(columns=["action_date", "action_type", "value"])
+            res_df = pd.DataFrame(columns=["action_date", "action_type", "value"])
+        else:
+            res_df = pd.DataFrame(records).sort_values("action_date").reset_index(drop=True)
 
-        res_df = pd.DataFrame(records).sort_values("action_date").reset_index(drop=True)
+        if self.history_ttl_seconds > 0:
+            with self._lock:
+                self._actions_cache[cache_key] = (time.monotonic(), res_df.copy())
+
         return res_df
 
     def fetch_latest_quote(
