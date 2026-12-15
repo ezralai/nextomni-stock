@@ -10,6 +10,7 @@ References:
 """
 
 import hmac
+import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -19,6 +20,7 @@ import pandas as pd
 from scipy import interpolate
 
 from src.security.audit import compute_receipt_hmac
+from src.security.validators import validate_ticker
 
 # Standard MacKinnon (2010) asymptotic critical values for OLS regression with constant (no trend)
 ADF_CRITICAL_1PCT = -3.434
@@ -102,6 +104,13 @@ def get_fractional_weights(
     Returns:
         NumPy array of expansion weights w = [w_0, w_1, ..., w_{l-1}].
     """
+    if not math.isfinite(d) or d < 0.0:
+        raise ValueError(f"Fractional differentiation order d must be finite and >= 0, got {d}.")
+    if not math.isfinite(threshold) or threshold <= 0.0:
+        raise ValueError(f"Weight truncation threshold must be finite and > 0, got {threshold}.")
+    if max_l < 1:
+        raise ValueError(f"max_l must be >= 1, got {max_l}.")
+
     if d == 0.0:
         return np.array([1.0], dtype=float)
     if d == 1.0:
@@ -144,6 +153,8 @@ def fractional_differentiation_ffd(
         s_vals = np.asarray(series, dtype=float)
         idx = pd.RangeIndex(len(s_vals))
 
+    s_vals = np.where(np.isfinite(s_vals), s_vals, np.nan)
+
     n = len(s_vals)
     weights = get_fractional_weights(d=d, threshold=threshold)
     l_win = len(weights)
@@ -180,11 +191,11 @@ def augmented_dickey_fuller_test(
     Returns:
         Tuple of (adf_statistic, p_value, is_stationary_at_5pct).
     """
-    if isinstance(series, pd.Series):
-        vals = series.dropna().values.astype(float)
-    else:
-        arr = np.asarray(series, dtype=float)
-        vals = arr[~np.isnan(arr)]
+    if lags < 0:
+        raise ValueError(f"ADF lags must be >= 0, got {lags}.")
+
+    arr = np.asarray(series, dtype=float)
+    vals = arr[np.isfinite(arr)]
 
     n = len(vals)
     # Require at least 25 observations for reliable regression
@@ -266,10 +277,18 @@ def find_optimal_d(
     Returns:
         Dictionary containing scan results, optimal d*, and correlation metrics.
     """
+    if not math.isfinite(threshold) or threshold <= 0.0:
+        raise ValueError(f"threshold must be finite and > 0, got {threshold}.")
+    if not math.isfinite(d_step) or d_step <= 0.0:
+        raise ValueError(f"d_step must be finite and > 0, got {d_step}.")
+    if not math.isfinite(max_d) or max_d < 0.0:
+        raise ValueError(f"max_d must be finite and >= 0, got {max_d}.")
+
     if isinstance(series, pd.Series):
-        s = series.dropna().astype(float)
+        s = series.astype(float)
     else:
-        s = pd.Series(series).dropna().astype(float)
+        s = pd.Series(series, dtype=float)
+    s = s[np.isfinite(s)]
 
     if len(s) < 30:
         return {
@@ -374,10 +393,12 @@ def evaluate_fracdiff_profile(
     Returns:
         Cryptographically signed FracDiffReceipt.
     """
+    clean_ticker = validate_ticker(ticker)
     if isinstance(prices, pd.Series):
-        s = prices.dropna().astype(float)
+        s = prices.astype(float)
     else:
-        s = pd.Series(prices).dropna().astype(float)
+        s = pd.Series(prices, dtype=float)
+    s = s[np.isfinite(s)]
 
     n_sessions = len(s)
     scan_res = find_optimal_d(s, threshold=threshold)
@@ -396,7 +417,11 @@ def evaluate_fracdiff_profile(
         if len(v_idx) >= 25:
             ffd_v = ffd_target.loc[v_idx].values
             raw_v = s.loc[v_idx].values
-            selected_corr = float(np.corrcoef(raw_v, ffd_v)[0, 1]) if np.std(ffd_v) > 1e-8 else 0.0
+            selected_corr = (
+                float(np.corrcoef(raw_v, ffd_v)[0, 1])
+                if np.std(ffd_v) > 1e-8 and np.std(raw_v) > 1e-8
+                else 0.0
+            )
             selected_stat, selected_pval, is_stat = augmented_dickey_fuller_test(ffd_v)
         else:
             selected_stat, selected_pval, is_stat, selected_corr = 0.0, 1.0, False, 0.0
@@ -405,7 +430,7 @@ def evaluate_fracdiff_profile(
     win_len = len(w)
 
     return FracDiffReceipt(
-        ticker=ticker.upper().strip(),
+        ticker=clean_ticker,
         sample_sessions=n_sessions,
         optimal_d=optimal_d,
         selected_d=selected_d,

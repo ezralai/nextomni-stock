@@ -84,6 +84,9 @@ def compute_modwt_decomposition(
     Returns:
         Tuple of (details_dict, approximation_array) where details_dict maps scale j -> W_j.
     """
+    if levels < 1:
+        raise ValueError(f"Wavelet decomposition levels must be >= 1, got {levels}.")
+
     arr = np.asarray(series, dtype=float)
     clean = np.where(np.isfinite(arr), arr, 0.0)
     n = len(clean)
@@ -137,14 +140,18 @@ def denoise_wavelet_series(
     Returns:
         Tuple of (denoised_series, sigma_hat, universal_threshold).
     """
-    arr = np.asarray(series, dtype=float)
-    n = len(arr)
-    if n < 4:
-        return arr.copy(), 0.0, 0.0
+    if levels < 1:
+        raise ValueError(f"Wavelet denoising levels must be >= 1, got {levels}.")
 
-    details, approx = compute_modwt_decomposition(arr, levels=levels)
+    arr = np.asarray(series, dtype=float)
+    clean = np.where(np.isfinite(arr), arr, 0.0)
+    n = len(clean)
+    if n < 4:
+        return clean.copy(), 0.0, 0.0
+
+    details, approx = compute_modwt_decomposition(clean, levels=levels)
     if not details:
-        return arr.copy(), 0.0, 0.0
+        return clean.copy(), 0.0, 0.0
 
     # Donoho & Johnstone MAD noise estimator from finest scale W_1
     w1 = details[1]
@@ -245,6 +252,8 @@ def evaluate_wavelet_profile(
         WaveletReceipt with complete multiscale metrics and cryptographic digest.
     """
     clean_ticker = validate_ticker(ticker)
+    if levels < 1:
+        raise ValueError(f"Wavelet decomposition levels must be >= 1, got {levels}.")
 
     if df.empty or len(df) < 8:
         return WaveletReceipt(
@@ -262,12 +271,16 @@ def evaluate_wavelet_profile(
             summary=f"Insufficient historical sessions ({len(df)}) for wavelet multiresolution decomposition.",
         )
 
-    clean_df = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
+    clean_df = df.copy()
+    if "session_date" in clean_df.columns:
+        clean_df = clean_df.sort_values("session_date", ascending=True)
+    clean_df = clean_df.reset_index(drop=True)
     p_col = price_col if price_col in clean_df.columns else "close"
     if p_col not in clean_df.columns:
-        p_col = clean_df.columns[1]
+        p_col = clean_df.columns[-1]
 
-    raw_prices = pd.to_numeric(clean_df[p_col], errors="coerce").dropna().values
+    raw_series = pd.to_numeric(clean_df[p_col], errors="coerce").to_numpy(dtype=float)
+    raw_prices = raw_series[np.isfinite(raw_series)]
     n = len(raw_prices)
 
     if n < 8:
@@ -294,7 +307,10 @@ def evaluate_wavelet_profile(
     noise_res = raw_prices - denoised_prices
     signal_energy = float(np.sum(denoised_prices ** 2))
     noise_energy = float(np.sum(noise_res ** 2))
-    snr_db = round(float(10.0 * math.log10(signal_energy / max(1e-10, noise_energy))), 2)
+    if signal_energy > 1e-12:
+        snr_db = round(float(10.0 * math.log10(signal_energy / max(1e-10, noise_energy))), 2)
+    else:
+        snr_db = 0.0
 
     latest_raw = float(raw_prices[-1])
     latest_denoised = float(denoised_prices[-1])
