@@ -545,12 +545,23 @@ def save_prediction(
         else None
     )
     confidence_level = (
-        float(pred["confidence_level"])
+        assert_finite_number(pred["confidence_level"], "confidence_level")
         if pred.get("confidence_level") is not None
         else None
     )
+    if confidence_level is not None and not (0.0 < confidence_level < 1.0):
+        raise SecurityValidationError(
+            f"confidence_level must be strictly between 0 and 1, got {confidence_level}"
+        )
 
-    audit_hash = pred.get("audit_hash") or compute_prediction_audit_hash(pred)
+    status = str(pred.get("status", "PENDING"))
+    if status not in VALID_PREDICTION_STATUSES:
+        raise SecurityValidationError(
+            f"Invalid prediction status '{status}'. Must be one of {sorted(VALID_PREDICTION_STATUSES)}."
+        )
+
+    # Always compute authoritative SHA-256 audit hash from canonical record fields
+    audit_hash = compute_prediction_audit_hash(pred)
 
     conn = get_connection(db_path)
     try:
@@ -586,7 +597,7 @@ def save_prediction(
                     str(pred.get("adjustment_convention", "ADJUSTED_CLOSE")),
                     str(pred.get("reproducibility_ref", "")),
                     str(audit_hash),
-                    str(pred.get("status", "PENDING")),
+                    status,
                 ),
             )
     finally:
@@ -611,6 +622,10 @@ def get_predictions(
         """
         params: List[Any] = []
         if status:
+            if status not in VALID_PREDICTION_STATUSES:
+                raise SecurityValidationError(
+                    f"Invalid prediction status '{status}'. Must be one of {sorted(VALID_PREDICTION_STATUSES)}."
+                )
             query += " AND p.status = ?"
             params.append(status)
         if ticker:
@@ -673,7 +688,8 @@ def save_prediction_evaluation(
     absolute_error = assert_finite_number(eval_record["absolute_error"], "absolute_error")
     percentage_error = assert_finite_number(eval_record["percentage_error"], "percentage_error")
 
-    audit_hash = eval_record.get("audit_hash") or compute_evaluation_audit_hash(eval_record)
+    # Always compute authoritative SHA-256 audit hash from canonical evaluation fields
+    audit_hash = compute_evaluation_audit_hash(eval_record)
 
     conn = get_connection(db_path)
     try:
