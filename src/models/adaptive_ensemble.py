@@ -46,7 +46,19 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         super().__init__(model_version=model_version)
         self.linear_model = linear_forecaster or LinearRegressionForecaster(model_version=model_version)
         self.gb_model = gb_forecaster or GradientBoostingForecaster(model_version=model_version)
-        self.regime_weights = dict(regime_weights or DEFAULT_REGIME_WEIGHTS)
+        merged_weights: Dict[str, Tuple[float, float]] = dict(DEFAULT_REGIME_WEIGHTS)
+        if regime_weights is not None:
+            for reg_name, pair in regime_weights.items():
+                if len(pair) != 2:
+                    raise ValueError(f"Regime weights for '{reg_name}' must be a 2-tuple, got {pair}.")
+                w0, w1 = float(pair[0]), float(pair[1])
+                if not (math.isfinite(w0) and math.isfinite(w1)) or w0 < 0.0 or w1 < 0.0 or (w0 + w1) <= 0.0:
+                    raise ValueError(
+                        f"Regime weights for '{reg_name}' must be finite, non-negative, and sum to > 0, got {pair}."
+                    )
+                w_sum = w0 + w1
+                merged_weights[reg_name] = (w0 / w_sum, w1 / w_sum)
+        self.regime_weights = merged_weights
         self.last_detected_regime: str = "DEFAULT"
         self.last_active_weights: Tuple[float, float] = self.regime_weights["DEFAULT"]
         self.residual_std_: float = 0.015
@@ -153,8 +165,28 @@ class RegimeAdaptiveForecaster(BaseForecaster):
     ) -> "RegimeAdaptiveForecaster":
         """Fit constituent Ridge and HistGradientBoosting submodels on full training set."""
         X_df = pd.DataFrame(X).copy().reset_index(drop=True)
-        y_arr = np.asarray(y_target_price, dtype=float)
-        p_arr = np.asarray(p_origin, dtype=float)
+        y_arr = np.asarray(y_target_price, dtype=float).ravel()
+        p_raw = np.asarray(p_origin, dtype=float)
+        n = len(X_df)
+        if n == 0:
+            raise ValueError("Cannot fit RegimeAdaptiveForecaster on an empty dataset.")
+        if p_raw.ndim == 0:
+            p_arr = np.full(n, float(p_raw), dtype=float)
+        else:
+            p_arr = p_raw.ravel()
+        if len(y_arr) != n or len(p_arr) != n:
+            raise ValueError(
+                f"Mismatched lengths in fit(): len(X)={n}, len(y)={len(y_arr)}, len(p_origin)={len(p_arr)}."
+            )
+
+        valid_rows = np.isfinite(y_arr) & np.isfinite(p_arr) & (p_arr > 0.0)
+        if not np.all(valid_rows):
+            X_df = X_df.loc[valid_rows].reset_index(drop=True)
+            y_arr = y_arr[valid_rows]
+            p_arr = p_arr[valid_rows]
+            n = len(X_df)
+        if n == 0:
+            raise ValueError("No valid finite training observations with positive p_origin.")
 
         self.linear_model.fit(X_df, y_arr, p_arr)
         self.gb_model.fit(X_df, y_arr, p_arr, fit_quantiles=fit_quantiles)
@@ -194,7 +226,7 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         self.last_detected_regime = last_regime
         self.last_active_weights = last_weights
 
-        return (w_lin_arr * pred_lin) + (w_gb_arr * pred_gb)
+        return np.maximum(0.01, (w_lin_arr * pred_lin) + (w_gb_arr * pred_gb))
 
     def predict_interval(
         self,
@@ -221,6 +253,8 @@ class RegimeAdaptiveForecaster(BaseForecaster):
 
     def get_feature_importances(self) -> Dict[str, float]:
         """Combine feature signals across submodels according to last active regime weights."""
+        if not self._fitted:
+            raise RuntimeError("Model must be fitted before calling get_feature_importances.")
         w_lin, w_gb = self.last_active_weights
         lin_imp = self.linear_model.get_coefficients()
         gb_imp = self.gb_model.get_feature_importances()
