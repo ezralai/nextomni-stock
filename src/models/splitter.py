@@ -3,6 +3,7 @@
 Strictly preserves temporal ordering to prevent lookahead bias.
 """
 
+import math
 from typing import Tuple
 import pandas as pd
 
@@ -30,6 +31,10 @@ def align_forecasting_target(
         Note: The last `horizon_sessions` rows will have NaN for target_price because
         their future target sessions have not yet occurred.
     """
+    if int(horizon_sessions) < 1:
+        raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}.")
+    if "session_date" not in df.columns or price_col not in df.columns:
+        raise ValueError(f"DataFrame must contain 'session_date' and '{price_col}' columns.")
     if df.empty or len(df) <= horizon_sessions:
         raise ValueError(
             f"DataFrame has {len(df)} rows, which is insufficient for horizon {horizon_sessions}."
@@ -64,7 +69,7 @@ def chronological_train_test_split(
     Returns:
         Tuple[pd.DataFrame, pd.DataFrame]: (train_df, test_df)
     """
-    if not (0.1 <= train_ratio <= 0.9):
+    if not math.isfinite(train_ratio) or not (0.1 <= train_ratio <= 0.9):
         raise ValueError(f"train_ratio must be between 0.1 and 0.9, got {train_ratio}.")
     if purge_gap < 0:
         raise ValueError(f"purge_gap must be >= 0, got {purge_gap}.")
@@ -72,14 +77,20 @@ def chronological_train_test_split(
     if len(df) < 5:
         raise ValueError("DataFrame too small to split chronologically.")
 
-    split_idx = int(len(df) * train_ratio)
+    ordered = (
+        df.sort_values("session_date", ascending=True).reset_index(drop=True)
+        if "session_date" in df.columns
+        else df.reset_index(drop=True)
+    )
+
+    split_idx = int(len(ordered) * train_ratio)
     train_end = split_idx - purge_gap
     if train_end < 1:
         raise ValueError(
             f"purge_gap ({purge_gap}) leaves no training rows for split_idx ({split_idx})."
         )
 
-    train_df = df.iloc[:train_end].copy().reset_index(drop=True)
-    test_df = df.iloc[split_idx:].copy().reset_index(drop=True)
+    train_df = ordered.iloc[:train_end].copy().reset_index(drop=True)
+    test_df = ordered.iloc[split_idx:].copy().reset_index(drop=True)
 
     return train_df, test_df
