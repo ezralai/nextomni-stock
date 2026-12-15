@@ -62,9 +62,11 @@ def calculate_continuous_ranked_probability_score(
     Returns:
         Mean CRPS across sample observations (lower is better, in price/return units).
     """
-    y = np.atleast_1d(np.asarray(actual, dtype=float))
-    mu = np.atleast_1d(np.asarray(predicted_mean, dtype=float))
-    sigma = np.atleast_1d(np.asarray(predicted_std, dtype=float))
+    y, mu, sigma = np.broadcast_arrays(
+        np.atleast_1d(np.asarray(actual, dtype=float)),
+        np.atleast_1d(np.asarray(predicted_mean, dtype=float)),
+        np.atleast_1d(np.asarray(predicted_std, dtype=float)),
+    )
 
     if len(y) == 0:
         return 0.0
@@ -121,11 +123,13 @@ def calculate_pinball_loss(
     Returns:
         Mean pinball loss across valid observations.
     """
-    if quantile <= 0.0 or quantile >= 1.0:
+    if not math.isfinite(quantile) or not (0.0 < quantile < 1.0):
         raise ValueError(f"Quantile must be in (0, 1), got {quantile}")
 
-    y = np.atleast_1d(np.asarray(actual, dtype=float))
-    q_hat = np.atleast_1d(np.asarray(predicted_quantile, dtype=float))
+    y, q_hat = np.broadcast_arrays(
+        np.atleast_1d(np.asarray(actual, dtype=float)),
+        np.atleast_1d(np.asarray(predicted_quantile, dtype=float)),
+    )
 
     if len(y) == 0:
         return 0.0

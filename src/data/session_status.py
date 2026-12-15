@@ -13,12 +13,22 @@ import pandas as pd
 import exchange_calendars as xcals
 
 from src.config import SUPPORTED_EXCHANGES
+from src.security.validators import validate_exchange
 
 
 @lru_cache(maxsize=8)
+def _get_exchange_calendar_cached(clean_exchange: str) -> Any:
+    return xcals.get_calendar(clean_exchange)
+
+
 def get_exchange_calendar(exchange: str) -> Any:
-    """Return a cached exchange_calendars instance for the given MIC code."""
-    return xcals.get_calendar(exchange)
+    """Return a cached exchange_calendars instance for a validated MIC code."""
+    clean_exchange = validate_exchange(exchange)
+    return _get_exchange_calendar_cached(clean_exchange)
+
+
+get_exchange_calendar.cache_info = _get_exchange_calendar_cached.cache_info  # type: ignore[attr-defined]
+get_exchange_calendar.cache_clear = _get_exchange_calendar_cached.cache_clear  # type: ignore[attr-defined]
 
 # Operational Status Constants
 STATUS_OPEN = "OPEN"
@@ -55,9 +65,15 @@ class ExchangeSessionEngine:
     @classmethod
     def _find_next_session(cls, cal, date_str: str) -> pd.Timestamp:
         """Find next trading session from either a session date or non-session date."""
-        if cal.is_session(date_str):
-            return cal.next_session(date_str)
-        return cal.date_to_session(date_str, direction="next")
+        try:
+            if cal.is_session(date_str):
+                return cal.next_session(date_str)
+            return cal.date_to_session(date_str, direction="next")
+        except Exception:
+            ts = pd.Timestamp(date_str) + pd.Timedelta(days=1)
+            while ts.weekday() >= 5:
+                ts += pd.Timedelta(days=1)
+            return ts
 
     @classmethod
     def get_status(
@@ -74,8 +90,7 @@ class ExchangeSessionEngine:
         Returns:
             SessionStatusInfo with operational status, localized timestamps, and descriptions.
         """
-        if exchange not in SUPPORTED_EXCHANGES:
-            raise ValueError(f"Unsupported exchange '{exchange}'. Must be one of {list(SUPPORTED_EXCHANGES.keys())}")
+        exchange = validate_exchange(exchange)
 
         cfg = SUPPORTED_EXCHANGES[exchange]
         cal = cls.get_calendar(exchange)
