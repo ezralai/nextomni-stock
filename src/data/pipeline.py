@@ -50,12 +50,12 @@ class DataPipeline:
         exchange: str,
         start_date: str,
         end_date: str,
-    ) -> None:
-        """Validate ticker, exchange, and date ranges against security allowlists."""
-        validate_exchange(exchange)
+    ) -> Tuple[str, str, str, str]:
+        """Validate and normalize ticker, exchange, and date ranges against security allowlists."""
+        clean_exchange = validate_exchange(exchange)
         if not ticker or not str(ticker).strip():
             raise SecurityValidationError("Ticker cannot be empty.")
-        validate_ticker(ticker)
+        clean_ticker = validate_ticker(ticker)
         clean_start = validate_session_date(start_date)
         clean_end = validate_session_date(end_date)
 
@@ -66,6 +66,7 @@ class DataPipeline:
             raise ValueError(
                 f"start_date ({start_date}) cannot be after end_date ({end_date})."
             )
+        return clean_ticker, clean_exchange, clean_start, clean_end
 
     def clean_and_validate_data(
         self,
@@ -76,10 +77,15 @@ class DataPipeline:
 
         Never silently fabricates or interpolates missing prices.
         """
+        clean_exchange = validate_exchange(exchange)
         if df.empty:
-            return df, []
+            return df.copy(), []
+        if "session_date" not in df.columns:
+            raise SecurityValidationError("Missing required 'session_date' column in market observations.")
 
-        cleaned = df.copy()
+        cleaned = df.dropna(subset=["session_date"]).copy()
+        if cleaned.empty:
+            return cleaned, []
 
         # 1. Deduplicate by session_date (keep last observation if duplicates exist)
         cleaned = cleaned.drop_duplicates(subset=["session_date"], keep="last")
@@ -91,22 +97,28 @@ class DataPipeline:
         cleaned, dropped_count = validate_ohlc_integrity(cleaned, drop_invalid=True)
         if dropped_count > 0:
             logger.warning(
-                f"Sanitized and discarded {dropped_count} invalid OHLC quote(s) for exchange {exchange}."
+                f"Sanitized and discarded {dropped_count} invalid OHLC quote(s) for exchange {clean_exchange}."
             )
         if cleaned.empty:
             return cleaned, []
 
         # 4. Exchange Calendar Cross-Reference
         # Identify if any observed dates fall on known non-trading days or holidays
-        calendar = get_exchange_calendar(exchange)
+        calendar = get_exchange_calendar(clean_exchange)
         min_date = cleaned["session_date"].iloc[0]
         max_date = cleaned["session_date"].iloc[-1]
 
         # Get all official exchange sessions within the observed window
-        official_sessions = [
-            dt.strftime("%Y-%m-%d")
-            for dt in calendar.sessions_in_range(min_date, max_date)
-        ]
+        try:
+            official_sessions = [
+                dt.strftime("%Y-%m-%d")
+                for dt in calendar.sessions_in_range(min_date, max_date)
+            ]
+        except Exception as exc:
+            logger.warning(
+                f"Calendar session range check skipped for {clean_exchange} ({min_date}..{max_date}): {exc}"
+            )
+            return cleaned, []
 
         observed_set = set(cleaned["session_date"])
         missing_sessions = [s for s in official_sessions if s not in observed_set]
@@ -122,14 +134,16 @@ class DataPipeline:
         company_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Fetch, validate, audit-log, and persist historical data and corporate actions."""
-        self.validate_inputs(ticker, exchange, start_date, end_date)
-        cfg = SUPPORTED_EXCHANGES[exchange]
+        clean_ticker, clean_exchange, clean_start, clean_end = self.validate_inputs(
+            ticker, exchange, start_date, end_date
+        )
+        cfg = SUPPORTED_EXCHANGES[clean_exchange]
 
         # 1. Register or update stock metadata
         upsert_stock(
-            ticker=ticker,
-            exchange=exchange,
-            company_name=company_name or ticker,
+            ticker=clean_ticker,
+            exchange=clean_exchange,
+            company_name=company_name or clean_ticker,
             currency=cfg.currency,
             timezone=cfg.timezone,
             db_path=self.db_path,
@@ -137,26 +151,26 @@ class DataPipeline:
 
         # 2. Fetch raw historical OHLCV data
         raw_df, raw_payload = self.provider.fetch_historical_data(
-            ticker=ticker,
-            exchange=exchange,
-            start_date=start_date,
-            end_date=end_date,
+            ticker=clean_ticker,
+            exchange=clean_exchange,
+            start_date=clean_start,
+            end_date=clean_end,
         )
 
         # 3. Save raw payload for audit and reproducibility
         save_raw_payload(
-            ticker=ticker,
+            ticker=clean_ticker,
             provider=self.provider.name,
             payload=raw_payload,
-            period_start=start_date,
-            period_end=end_date,
+            period_start=clean_start,
+            period_end=clean_end,
             db_path=self.db_path,
         )
 
         if raw_df.empty:
             return {
-                "ticker": ticker,
-                "exchange": exchange,
+                "ticker": clean_ticker,
+                "exchange": clean_exchange,
                 "status": "NO_DATA",
                 "sessions_synced": 0,
                 "missing_calendar_sessions": [],
@@ -164,13 +178,13 @@ class DataPipeline:
 
         # 4. Clean, validate, and verify calendar alignment
         cleaned_df, missing_calendar_sessions = self.clean_and_validate_data(
-            raw_df, exchange
+            raw_df, clean_exchange
         )
 
         if cleaned_df.empty:
             return {
-                "ticker": ticker,
-                "exchange": exchange,
+                "ticker": clean_ticker,
+                "exchange": clean_exchange,
                 "status": "NO_DATA",
                 "sessions_synced": 0,
                 "missing_calendar_sessions": [],
@@ -181,15 +195,15 @@ class DataPipeline:
 
         # 6. Fetch and store corporate actions (dividends and splits)
         corporate_actions_df = self.provider.fetch_corporate_actions(
-            ticker=ticker, exchange=exchange
+            ticker=clean_ticker, exchange=clean_exchange
         )
         actions_saved = save_corporate_actions(
-            ticker=ticker, actions_df=corporate_actions_df, db_path=self.db_path
+            ticker=clean_ticker, actions_df=corporate_actions_df, db_path=self.db_path
         )
 
         return {
-            "ticker": ticker,
-            "exchange": exchange,
+            "ticker": clean_ticker,
+            "exchange": clean_exchange,
             "status": "SUCCESS",
             "sessions_synced": saved_count,
             "corporate_actions_synced": actions_saved,

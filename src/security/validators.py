@@ -181,8 +181,10 @@ def validate_model_family(model: str) -> str:
 
 
 def assert_finite_number(val: float, field_name: str = "Value") -> float:
-    """Validate that a numeric value is a valid finite float (rejecting NaN, Inf, -Inf)."""
+    """Validate that a numeric value is a valid finite float (rejecting bool, NaN, Inf, -Inf)."""
     import math
+    if isinstance(val, bool):
+        raise SecurityValidationError(f"{field_name} must be a numeric float, not bool.")
     try:
         f_val = float(val)
     except (TypeError, ValueError):
@@ -211,18 +213,21 @@ def validate_api_key(key: Optional[str]) -> Optional[str]:
     Raises:
         SecurityValidationError: If key contains illegal characters or abnormal lengths.
     """
-    if key is None or not str(key).strip():
+    if key is None:
+        return None
+    if not isinstance(key, str):
+        raise SecurityValidationError("API key must be a string or None.")
+    if "\x00" in key or "\n" in key or "\r" in key:
+        raise SecurityValidationError("Control characters detected in API key.")
+
+    cleaned = key.strip()
+    if not cleaned:
         return None
 
-    cleaned = str(key).strip()
     if not API_KEY_REGEX.match(cleaned):
         raise SecurityValidationError(
             "Invalid API key format. Must be 8-128 alphanumeric characters, dots, underscores, or hyphens."
         )
-
-    # Reject null bytes or newline escapes
-    if "\x00" in cleaned or "\n" in cleaned or "\r" in cleaned:
-        raise SecurityValidationError("Control characters detected in API key.")
 
     return cleaned
 
@@ -232,10 +237,12 @@ def mask_secret(secret: Optional[str], visible_chars: int = 4) -> str:
 
     Example: 'twelve_data_secret_key_12345' -> 'twel*********************2345'
     """
+    if visible_chars < 0:
+        raise ValueError(f"visible_chars must be >= 0, got {visible_chars}.")
     if not secret:
         return ""
     clean = str(secret).strip()
-    if len(clean) <= visible_chars * 2:
+    if visible_chars == 0 or len(clean) <= visible_chars * 2:
         return "*" * len(clean)
     masked_middle = "*" * (len(clean) - visible_chars * 2)
     return f"{clean[:visible_chars]}{masked_middle}{clean[-visible_chars:]}"
