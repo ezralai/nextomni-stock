@@ -4,10 +4,11 @@ Implements immutable prediction recording, lifecycle state transitions
 (PENDING -> AWAITING_ACTUAL -> EVALUATED / FAILED), and reconciled scoring.
 """
 
-import uuid
 from datetime import datetime
+import math
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+import uuid
 import numpy as np
 import pandas as pd
 
@@ -76,9 +77,31 @@ class PredictionTracker:
         if val_origin_price <= 0 or val_predicted_price <= 0:
             raise SecurityValidationError("origin_price and predicted_price must be strictly positive.")
 
+        val_horizon = int(horizon_sessions)
+        if val_horizon < 1:
+            raise SecurityValidationError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
+        if val_target_session <= val_origin_session:
+            raise SecurityValidationError(
+                f"target_session_date ({val_target_session}) must be strictly after "
+                f"forecast_origin_session ({val_origin_session})."
+            )
+
+        val_lower = assert_finite_number(lower_bound, "lower_bound") if lower_bound is not None else None
+        val_upper = assert_finite_number(upper_bound, "upper_bound") if upper_bound is not None else None
+        if val_lower is not None and val_upper is not None and val_lower > val_upper:
+            raise SecurityValidationError(
+                f"lower_bound ({val_lower}) cannot exceed upper_bound ({val_upper})."
+            )
+
+        val_conf = assert_finite_number(confidence_level, "confidence_level") if confidence_level is not None else None
+        if val_conf is not None and not (0.0 < val_conf < 1.0):
+            raise SecurityValidationError(
+                f"confidence_level must be strictly between 0 and 1, got {val_conf}"
+            )
+
         cfg = SUPPORTED_EXCHANGES[val_exchange]
         prediction_id = str(uuid.uuid4())
-        horizon_type = f"{horizon_sessions}_SESSION" if horizon_sessions == 1 else f"{horizon_sessions}_SESSIONS"
+        horizon_type = f"{val_horizon}_SESSION" if val_horizon == 1 else f"{val_horizon}_SESSIONS"
         now_ts = datetime.now().isoformat()
 
         record = {
@@ -90,12 +113,12 @@ class PredictionTracker:
             "forecast_origin_session": val_origin_session,
             "origin_price": val_origin_price,
             "horizon_type": horizon_type,
-            "horizon_sessions": int(horizon_sessions),
+            "horizon_sessions": val_horizon,
             "target_session_date": val_target_session,
             "predicted_price": val_predicted_price,
-            "lower_bound": float(lower_bound) if lower_bound is not None else None,
-            "upper_bound": float(upper_bound) if upper_bound is not None else None,
-            "confidence_level": float(confidence_level) if confidence_level is not None else None,
+            "lower_bound": val_lower,
+            "upper_bound": val_upper,
+            "confidence_level": val_conf,
             "model_name": model_name,
             "model_version": model_version,
             "adjustment_convention": "ADJUSTED_CLOSE",
@@ -176,8 +199,8 @@ class PredictionTracker:
                 price_cache[cache_key] = (actual_price, source)
 
 
-            # 4. If actual price is still unavailable, mark as awaiting
-            if actual_price is None or actual_price <= 0:
+            # 4. If actual price is still unavailable or non-finite, mark as awaiting
+            if actual_price is None or not math.isfinite(actual_price) or actual_price <= 0:
                 update_prediction_status(
                     pred_id, STATUS_AWAITING_ACTUAL, db_path=self.db_path
                 )
