@@ -102,6 +102,13 @@ def get_train_test_purged_embargoed_indices(
     Returns:
         Tuple of (train_indices, test_indices, num_purged_or_embargoed_samples).
     """
+    if n_samples < 1:
+        raise ValueError(f"n_samples must be >= 1, got {n_samples}.")
+    if horizon_sessions < 1:
+        raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}.")
+    if embargo_sessions < 0:
+        raise ValueError(f"embargo_sessions must be >= 0, got {embargo_sessions}.")
+
     test_mask = np.zeros(n_samples, dtype=bool)
     for start, end in test_block_ranges:
         test_mask[start:end] = True
@@ -111,9 +118,9 @@ def get_train_test_purged_embargoed_indices(
 
     # Purging and Embargoing
     for start, end in test_block_ranges:
-        # Purge pre-test training samples whose label window overlaps into test period
+        # Purge pre-test training samples whose label window [i, i + h] touches or overlaps test period
         # Observation i with horizon h finishes at i + h. If i + h >= start and i < start, purge it.
-        pre_test_purge_start = max(0, start - horizon_sessions + 1)
+        pre_test_purge_start = max(0, start - horizon_sessions)
         for idx in range(pre_test_purge_start, start):
             if train_mask[idx]:
                 train_mask[idx] = False
@@ -153,8 +160,16 @@ def generate_combinatorial_splits(
     """
     if n_samples < 60:
         raise ValueError(f"Insufficient samples ({n_samples}) for CPCV splitting, need at least 60")
+    if num_groups < 2:
+        raise ValueError(f"num_groups must be >= 2, got {num_groups}")
+    if test_groups < 1:
+        raise ValueError(f"test_groups must be >= 1, got {test_groups}")
     if test_groups >= num_groups:
         raise ValueError(f"test_groups ({test_groups}) must be strictly less than num_groups ({num_groups})")
+    if horizon_sessions < 1:
+        raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
+    if not math.isfinite(embargo_pct) or embargo_pct < 0.0 or embargo_pct >= 1.0:
+        raise ValueError(f"embargo_pct must be finite and in [0.0, 1.0), got {embargo_pct}")
 
     embargo_sessions = max(1, int(math.floor(embargo_pct * float(n_samples))))
 
@@ -201,6 +216,7 @@ def compute_probability_of_backtest_overfitting(
         PBO percentage in [0.0, 100.0]%.
     """
     scores = np.asarray(paths_metrics, dtype=float)
+    scores = scores[np.isfinite(scores)]
     phi = len(scores)
     if phi < 2:
         return 0.0
@@ -248,6 +264,9 @@ def evaluate_cpcv_profile(
     assert_finite_number(horizon_sessions, "horizon_sessions")
     assert_finite_number(num_groups, "num_groups")
     assert_finite_number(test_groups, "test_groups")
+    assert_finite_number(alpha, "alpha")
+    if alpha <= 0.0:
+        raise ValueError(f"Ridge regularization alpha must be > 0, got {alpha}.")
 
     # 1. Build feature matrix and target
     feature_df, feat_cols = build_feature_matrix(
@@ -284,10 +303,6 @@ def evaluate_cpcv_profile(
     fold_sharpes: List[float] = []
     purged_counts: List[int] = []
 
-    # Store predictions per test sample across folds to build OOS paths
-    test_predictions = np.zeros(n_samples)
-    test_prediction_counts = np.zeros(n_samples)
-
     ann_factor = math.sqrt(252.0 / max(1, int(horizon_sessions)))
 
     for fold in folds:
@@ -313,13 +328,10 @@ def evaluate_cpcv_profile(
         model = Ridge(alpha=alpha)
         model.fit(x_train_scaled, y_train_ret)
 
-        # Predict out-of-sample returns and reconstruct target price levels
+        # Predict out-of-sample returns and reconstruct target price levels with physical floor
         y_pred_ret = model.predict(x_test_scaled)
-        y_pred = test_origins * (1.0 + y_pred_ret)
+        y_pred = np.maximum(test_origins * (1.0 + y_pred_ret), 0.01)
         y_baseline = test_origins  # Persistence benchmark: P_{t+h} = P_t
-
-        test_predictions[test_idx] += y_pred
-        test_prediction_counts[test_idx] += 1.0
 
         # Metrics for this fold
         m_mae = float(np.mean(np.abs(y_test - y_pred)))
