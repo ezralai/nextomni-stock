@@ -57,8 +57,8 @@ def calculate_winkler_score(
     Returns:
         Winkler score(s) as float or array matching input shape.
     """
-    if alpha <= 0.0 or alpha >= 1.0:
-        raise ValueError(f"Alpha must be strictly in (0, 1), got {alpha}")
+    if not math.isfinite(alpha) or alpha <= 0.0 or alpha >= 1.0:
+        raise ValueError(f"Alpha must be finite and strictly in (0, 1), got {alpha}")
 
     is_scalar = np.isscalar(lower) and np.isscalar(upper) and np.isscalar(actual)
 
@@ -138,6 +138,13 @@ def compute_conformal_prediction_interval(
     Returns:
         Tuple of (lower_price, upper_price, conformal_margin).
     """
+    if not math.isfinite(origin_price) or origin_price <= 0.0:
+        raise ValueError(f"origin_price must be finite and > 0, got {origin_price}")
+    if not math.isfinite(expected_return):
+        raise ValueError(f"expected_return must be finite, got {expected_return}")
+    if not math.isfinite(confidence_level) or not (0.0 < confidence_level < 1.0):
+        raise ValueError(f"confidence_level must be finite and strictly in (0, 1), got {confidence_level}")
+
     q_hat = compute_conformal_quantile(train_residuals, confidence_level=confidence_level)
     ret_lower = expected_return - q_hat
     ret_upper = expected_return + q_hat
@@ -189,14 +196,17 @@ def evaluate_interval_calibration(
             diagnostics={"warning": "Insufficient evaluated samples (0/5 required) for calibration audit."},
         )
 
-    # Filter rows with valid bounds and actual settlement price
+    # Coerce numeric and filter rows with strictly finite, physically valid bounds and actual price
+    l_num = pd.to_numeric(predictions_df[lower_col], errors="coerce")
+    u_num = pd.to_numeric(predictions_df[upper_col], errors="coerce")
+    y_num = pd.to_numeric(predictions_df[actual_col], errors="coerce")
     valid_mask = (
-        predictions_df[lower_col].notna()
-        & predictions_df[upper_col].notna()
-        & predictions_df[actual_col].notna()
-        & (predictions_df[lower_col] > 0)
-        & (predictions_df[upper_col] >= predictions_df[lower_col])
-        & (predictions_df[actual_col] > 0)
+        np.isfinite(l_num)
+        & np.isfinite(u_num)
+        & np.isfinite(y_num)
+        & (l_num > 0)
+        & (u_num >= l_num)
+        & (y_num > 0)
     )
     clean_df = predictions_df[valid_mask].copy()
     n = len(clean_df)
@@ -220,9 +230,9 @@ def evaluate_interval_calibration(
             diagnostics={"warning": f"Insufficient evaluated samples ({n}/5 required) for calibration audit."},
         )
 
-    l_vals = clean_df[lower_col].astype(float).values
-    u_vals = clean_df[upper_col].astype(float).values
-    y_vals = clean_df[actual_col].astype(float).values
+    l_vals = l_num[valid_mask].to_numpy(dtype=float)
+    u_vals = u_num[valid_mask].to_numpy(dtype=float)
+    y_vals = y_num[valid_mask].to_numpy(dtype=float)
 
     # Coverage indicators
     contained = (y_vals >= l_vals) & (y_vals <= u_vals)

@@ -57,6 +57,9 @@ def calculate_information_coefficient_drift(
     Returns:
         ICDriftReceipt containing rolling metrics, decay indicators, and time series.
     """
+    if window < 1:
+        raise ValueError(f"IC drift rolling window must be >= 1, got {window}.")
+
     ticker = str(predictions_df["ticker"].iloc[0]) if "ticker" in predictions_df.columns and not predictions_df.empty else None
     horizon = str(predictions_df["horizon_type"].iloc[0]) if "horizon_type" in predictions_df.columns and not predictions_df.empty else None
     empty_history = pd.DataFrame(columns=["target_date", "predicted_return_pct", "realized_return_pct", "rolling_ic", "rolling_rank_ic"])
@@ -84,14 +87,22 @@ def calculate_information_coefficient_drift(
         "session_date" if "session_date" in predictions_df.columns else None
     )
 
+    pred_num = pd.to_numeric(predictions_df["predicted_price"], errors="coerce")
+    orig_num = pd.to_numeric(predictions_df["origin_price"], errors="coerce")
+    act_num = pd.to_numeric(predictions_df["actual_price"], errors="coerce")
+
     valid_mask = (
-        predictions_df["predicted_price"].notna()
-        & predictions_df["origin_price"].notna()
-        & predictions_df["actual_price"].notna()
-        & (predictions_df["origin_price"] > 0)
-        & (predictions_df["actual_price"] > 0)
+        np.isfinite(pred_num)
+        & np.isfinite(orig_num)
+        & np.isfinite(act_num)
+        & (pred_num > 0)
+        & (orig_num > 0)
+        & (act_num > 0)
     )
     clean_df = predictions_df[valid_mask].copy()
+    clean_df["predicted_price"] = pred_num[valid_mask].values
+    clean_df["origin_price"] = orig_num[valid_mask].values
+    clean_df["actual_price"] = act_num[valid_mask].values
 
     if date_col and date_col in clean_df.columns:
         clean_df = clean_df.sort_values(date_col, ascending=True).reset_index(drop=True)
