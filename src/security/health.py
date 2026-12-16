@@ -106,14 +106,19 @@ def run_system_health_audit(
         model_sig_status = "NO_MODELS"
     else:
         missing_hmac_secret = False
+        other_security_errors: List[str] = []
         for model_file in joblib_files:
             try:
                 if verify_model_artifact(model_file):
                     verified_models_count += 1
                 else:
                     tampered_models.append(str(model_file.relative_to(target_models)))
-            except SecurityValidationError:
-                missing_hmac_secret = True
+            except SecurityValidationError as exc:
+                err_msg = str(exc)
+                if "NEXTOMNI_STOCK_HMAC_SECRET" in err_msg or "HMAC" in err_msg:
+                    missing_hmac_secret = True
+                else:
+                    other_security_errors.append(f"{model_file.name}: {err_msg}")
                 tampered_models.append(str(model_file.relative_to(target_models)))
 
         if missing_hmac_secret:
@@ -121,6 +126,9 @@ def run_system_health_audit(
             issues.append(
                 "NEXTOMNI_STOCK_HMAC_SECRET is not configured; cannot verify model artifact signatures."
             )
+        elif other_security_errors:
+            model_sig_status = "FAIL"
+            issues.append(f"Model artifact security validation errors: {'; '.join(other_security_errors)}")
         elif tampered_models:
             model_sig_status = "FAIL"
             issues.append(f"Model signature mismatch or missing signature sidecars: {tampered_models}")
@@ -129,6 +137,7 @@ def run_system_health_audit(
 
     # 5. Environment Secret Hygiene
     twelve_data_key = os.getenv("NEXTOMNI_STOCK_TWELVE_DATA_API_KEY")
+    hmac_secret = os.getenv("NEXTOMNI_STOCK_HMAC_SECRET")
     secret_hygiene = "PASS"
     if twelve_data_key:
         try:
@@ -139,6 +148,13 @@ def run_system_health_audit(
         except Exception as e:
             secret_hygiene = "FAIL"
             issues.append(f"API key validation error: {e}")
+
+    if hmac_secret:
+        if "\x00" in hmac_secret or "\n" in hmac_secret or "\r" in hmac_secret:
+            secret_hygiene = "FAIL"
+            issues.append("NEXTOMNI_STOCK_HMAC_SECRET contains illegal control characters.")
+        elif len(hmac_secret.strip()) < 16 and secret_hygiene == "PASS":
+            secret_hygiene = "WARN"
 
     # Overall Health Determination
     is_healthy = (

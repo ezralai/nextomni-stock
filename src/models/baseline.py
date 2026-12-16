@@ -6,6 +6,7 @@ to be considered practically useful.
 """
 
 from datetime import datetime
+import math
 from pathlib import Path
 from typing import Any, Dict, Optional
 import pandas as pd
@@ -15,7 +16,7 @@ from src.data.db import get_observations
 from src.data.session_status import get_exchange_calendar
 from src.evaluation.metrics import calculate_all_metrics
 from src.models.splitter import align_forecasting_target, chronological_train_test_split
-from src.security.validators import validate_ticker
+from src.security.validators import validate_exchange, validate_ticker
 
 
 class PersistenceBaselineModel:
@@ -35,6 +36,8 @@ class PersistenceBaselineModel:
         Returns:
             pd.Series: Vector of predictions where each element is P_t.
         """
+        if price_col not in df.columns:
+            raise ValueError(f"Price column '{price_col}' not found in DataFrame.")
         return df[price_col].copy()
 
     def evaluate(
@@ -99,13 +102,12 @@ class PersistenceBaselineModel:
 
         Uses exchange_calendars to resolve the exact target trading session date.
         """
-        if exchange not in SUPPORTED_EXCHANGES:
-            raise ValueError(f"Unsupported exchange '{exchange}'")
+        clean_exchange = validate_exchange(exchange)
         if horizon_sessions < 1:
             raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
 
         clean_ticker = validate_ticker(ticker)
-        cfg = SUPPORTED_EXCHANGES[exchange]
+        cfg = SUPPORTED_EXCHANGES[clean_exchange]
         df = get_observations(clean_ticker, db_path=db_path)
         if df.empty:
             raise ValueError(f"No market observations found in database for ticker '{clean_ticker}'.")
@@ -113,28 +115,30 @@ class PersistenceBaselineModel:
         latest_obs = df.iloc[-1]
         origin_session = str(latest_obs["session_date"])
         origin_price = float(latest_obs[PRICE_COLUMN])
+        if not math.isfinite(origin_price) or origin_price <= 0.0:
+            raise ValueError(
+                f"Latest observation price for '{clean_ticker}' must be finite and > 0, got {origin_price}."
+            )
 
         # Resolve exact target date using cached exchange calendar
-        calendar = get_exchange_calendar(exchange)
+        calendar = get_exchange_calendar(clean_exchange)
         origin_ts = pd.Timestamp(origin_session)
 
-        # Advance horizon_sessions forward in the exchange calendar
+        # Advance horizon_sessions strictly past origin_ts (works even if origin_ts is a holiday/weekend)
         sessions_ahead = calendar.sessions_in_range(
-            origin_ts, origin_ts + pd.Timedelta(days=horizon_sessions * 7)
+            origin_ts, origin_ts + pd.Timedelta(days=max(horizon_sessions * 7, 14))
         )
-        # Find index of origin session
-        try:
-            origin_idx = list(sessions_ahead).index(origin_ts)
-            target_ts = sessions_ahead[origin_idx + horizon_sessions]
-        except (ValueError, IndexError):
-            # Fallback to next_session if range indexing differs
+        future_sessions = [s for s in sessions_ahead if s > origin_ts]
+        if len(future_sessions) >= horizon_sessions:
+            target_ts = future_sessions[horizon_sessions - 1]
+        else:
             target_ts = calendar.next_session(origin_ts)
 
         target_date_str = target_ts.strftime("%Y-%m-%d")
 
         return {
-            "ticker": ticker,
-            "exchange": exchange,
+            "ticker": clean_ticker,
+            "exchange": clean_exchange,
             "currency": cfg.currency,
             "forecast_origin_date": origin_session,
             "forecast_origin_price": origin_price,
