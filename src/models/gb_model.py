@@ -34,9 +34,17 @@ class GradientBoostingForecaster(BaseForecaster):
         model_version: str = "1.0.0",
     ):
         super().__init__(model_version=model_version)
+        if max_depth is not None and max_depth < 1:
+            raise ValueError(f"max_depth must be >= 1 or None, got {max_depth}.")
+        if min_samples_leaf < 1:
+            raise ValueError(f"min_samples_leaf must be >= 1, got {min_samples_leaf}.")
+        if not np.isfinite(l2_regularization) or l2_regularization < 0.0:
+            raise ValueError(f"l2_regularization must be finite and >= 0, got {l2_regularization}.")
+        if max_iter < 1:
+            raise ValueError(f"max_iter must be >= 1, got {max_iter}.")
         self.max_depth = max_depth
         self.min_samples_leaf = min_samples_leaf
-        self.l2_regularization = l2_regularization
+        self.l2_regularization = float(l2_regularization)
         self.max_iter = max_iter
         self.random_state = random_state
 
@@ -106,16 +114,24 @@ class GradientBoostingForecaster(BaseForecaster):
     ) -> "GradientBoostingForecaster":
         """Fit StandardScaler, point regressor, and optionally empirical quantile trees on training data."""
         X_arr = self._prepare_features(X, is_fit=True)
+        n = len(X_arr)
+        if n == 0:
+            raise ValueError("Cannot fit GradientBoostingForecaster on an empty dataset.")
 
         # Target variable: fractional percentage return
-        y_t = np.asarray(y_target_price, dtype=float)
-        p_o = np.asarray(p_origin, dtype=float)
-        y_return = (y_t - p_o) / np.maximum(p_o, 1e-6)
-        valid_mask = np.isfinite(y_return)
+        y_t = np.asarray(y_target_price, dtype=float).ravel()
+        p_raw = np.asarray(p_origin, dtype=float)
+        p_o = np.full(n, float(p_raw), dtype=float) if p_raw.ndim == 0 else p_raw.ravel()
+        if len(y_t) != n or len(p_o) != n:
+            raise ValueError(
+                f"Mismatched lengths in fit(): len(X)={n}, len(y)={len(y_t)}, len(p_origin)={len(p_o)}."
+            )
+
+        valid_mask = np.isfinite(y_t) & np.isfinite(p_o) & (p_o > 0.0)
         if not np.any(valid_mask):
-            raise ValueError("Cannot fit GradientBoostingForecaster: no finite target returns.")
+            raise ValueError("Cannot fit GradientBoostingForecaster: no finite target returns with positive p_origin.")
         X_arr = X_arr[valid_mask]
-        y_return = y_return[valid_mask]
+        y_return = (y_t[valid_mask] - p_o[valid_mask]) / p_o[valid_mask]
 
         # 1. Fit scaler strictly on training features (ZERO DATA LEAKAGE)
         X_scaled = self.scaler.fit_transform(X_arr)

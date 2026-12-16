@@ -26,9 +26,11 @@ class LinearRegressionForecaster(BaseForecaster):
 
     def __init__(self, alpha: float = 1.0, model_version: str = "1.0.0"):
         super().__init__(model_version=model_version)
-        self.alpha = alpha
+        if not np.isfinite(alpha) or alpha < 0.0:
+            raise ValueError(f"Ridge alpha must be finite and >= 0, got {alpha}.")
+        self.alpha = float(alpha)
         self.scaler = StandardScaler()
-        self.model = Ridge(alpha=alpha, random_state=42)
+        self.model = Ridge(alpha=self.alpha, random_state=42)
         self.feature_names: List[str] = []
 
     @property
@@ -70,16 +72,24 @@ class LinearRegressionForecaster(BaseForecaster):
             p_origin: Origin price P_t.
         """
         X_arr = self._prepare_features(X, is_fit=True)
+        n = len(X_arr)
+        if n == 0:
+            raise ValueError("Cannot fit LinearRegressionForecaster on an empty dataset.")
 
         # Target variable: fractional return from t to t+k
-        y_t = np.asarray(y_target_price, dtype=float)
-        p_o = np.asarray(p_origin, dtype=float)
-        y_return = (y_t - p_o) / np.maximum(p_o, 1e-6)
-        valid_mask = np.isfinite(y_return)
+        y_t = np.asarray(y_target_price, dtype=float).ravel()
+        p_raw = np.asarray(p_origin, dtype=float)
+        p_o = np.full(n, float(p_raw), dtype=float) if p_raw.ndim == 0 else p_raw.ravel()
+        if len(y_t) != n or len(p_o) != n:
+            raise ValueError(
+                f"Mismatched lengths in fit(): len(X)={n}, len(y)={len(y_t)}, len(p_origin)={len(p_o)}."
+            )
+
+        valid_mask = np.isfinite(y_t) & np.isfinite(p_o) & (p_o > 0.0)
         if not np.any(valid_mask):
-            raise ValueError("Cannot fit LinearRegressionForecaster: no finite target returns.")
+            raise ValueError("Cannot fit LinearRegressionForecaster: no finite target returns with positive p_origin.")
         X_arr = X_arr[valid_mask]
-        y_return = y_return[valid_mask]
+        y_return = (y_t[valid_mask] - p_o[valid_mask]) / p_o[valid_mask]
 
         # 1. Fit scaler strictly on training features
         X_scaled = self.scaler.fit_transform(X_arr)
