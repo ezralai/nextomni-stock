@@ -24,6 +24,43 @@ def _cached_walk_forward_summary(
     return forecaster.evaluate_walk_forward_all(df_obs, min_train_sessions=120)
 
 
+@st.cache_data(ttl=120)
+def _cached_feature_importances(
+    ticker: str,
+    model_family: str,
+    obs_count: int,
+    latest_session: str,
+    df_obs: pd.DataFrame,
+) -> Dict[str, Dict[str, float]]:
+    """Fit MultiHorizonForecaster once per snapshot and cache all 3 horizons' feature importances."""
+    forecaster = MultiHorizonForecaster(model_family=model_family)
+    forecaster.fit(df_obs)
+    return {
+        h_key: forecaster.get_feature_importances(h_key)
+        for h_key in ("1_SESSION", "5_SESSIONS", "21_SESSIONS")
+    }
+
+
+@st.cache_data(ttl=120)
+def _cached_cpcv_profile(
+    ticker: str,
+    obs_count: int,
+    latest_session: str,
+    df_obs: pd.DataFrame,
+) -> Any:
+    """Cache 15-fold CPCV validation across widget reruns."""
+    from src.evaluation.cpcv import evaluate_cpcv_profile
+
+    return evaluate_cpcv_profile(
+        ticker=ticker,
+        df=df_obs,
+        horizon_sessions=1,
+        num_groups=6,
+        test_groups=2,
+        embargo_pct=0.01,
+    )
+
+
 def render_model_performance_tab(
     *,
     selected_exchange: str,
@@ -44,35 +81,40 @@ def render_model_performance_tab(
         st.warning(f"No historical observations available for {selected_ticker}.")
     else:
         latest_session = str(df_obs["session_date"].iloc[-1]) if "session_date" in df_obs.columns else ""
-        with st.spinner(f"Computing Walk-Forward Validation metrics ({selected_model_family})..."):
-            validation_summary = _cached_walk_forward_summary(
-                selected_ticker,
-                selected_model_family,
-                len(df_obs),
-                latest_session,
-                df_obs,
-            )
+        try:
+            with st.spinner(f"Computing Walk-Forward Validation metrics ({selected_model_family})..."):
+                validation_summary = _cached_walk_forward_summary(
+                    selected_ticker,
+                    selected_model_family,
+                    len(df_obs),
+                    latest_session,
+                    df_obs,
+                )
+        except Exception as wf_ex:
+            st.warning(f"Walk-forward validation unavailable for {selected_ticker}: {wf_ex}")
+            validation_summary = {}
 
         # Performance Comparison Table
-        st.subheader(f"Walk-Forward Validation Summary ({selected_model_family})")
-        val_rows = []
-        for h_key, res in validation_summary.items():
-            m_m = res["model_metrics"]
-            b_m = res["baseline_metrics"]
-            val_rows.append({
-                "Horizon": h_key,
-                "Model MAE": f"{m_m['mae']:.4f}",
-                "Baseline MAE": f"{b_m['mae']:.4f}",
-                "MAE Improvement %": f"{res['mae_improvement_pct']:+.2f}%",
-                "Model RMSE": f"{m_m['rmse']:.4f}",
-                "Baseline RMSE": f"{b_m['rmse']:.4f}",
-                "Directional Accuracy": f"{m_m['directional_accuracy_pct']:.2f}%",
-                "Information Ratio": f"{m_m.get('information_ratio', 0.0):.3f}",
-                "Max Error": f"{m_m.get('max_error', 0.0):.4f}",
-                "Folds Evaluated": res["walk_forward_steps"],
-            })
+        if validation_summary:
+            st.subheader(f"Walk-Forward Validation Summary ({selected_model_family})")
+            val_rows = []
+            for h_key, res in validation_summary.items():
+                m_m = res["model_metrics"]
+                b_m = res["baseline_metrics"]
+                val_rows.append({
+                    "Horizon": h_key,
+                    "Model MAE": f"{m_m['mae']:.4f}",
+                    "Baseline MAE": f"{b_m['mae']:.4f}",
+                    "MAE Improvement %": f"{res['mae_improvement_pct']:+.2f}%",
+                    "Model RMSE": f"{m_m['rmse']:.4f}",
+                    "Baseline RMSE": f"{b_m['rmse']:.4f}",
+                    "Directional Accuracy": f"{m_m['directional_accuracy_pct']:.2f}%",
+                    "Information Ratio": f"{m_m.get('information_ratio', 0.0):.3f}",
+                    "Max Error": f"{m_m.get('max_error', 0.0):.4f}",
+                    "Folds Evaluated": res["walk_forward_steps"],
+                })
 
-        st.dataframe(pd.DataFrame(val_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(val_rows), use_container_width=True, hide_index=True)
 
         # Conformal Prediction & Interval Calibration Box
         from src.analytics.calibration import evaluate_interval_calibration
@@ -158,16 +200,13 @@ def render_model_performance_tab(
                 st.caption(f"Deflated Sharpe scorecard deferred: {dsr_ex}")
 
         # Marcos López de Prado (2018) Combinatorial Purged Cross-Validation (CPCV) & PBO
-        from src.evaluation.cpcv import evaluate_cpcv_profile
         if len(df_obs) >= 80:
             try:
-                cpcv_rec = evaluate_cpcv_profile(
-                    ticker=selected_ticker,
-                    df=df_obs,
-                    horizon_sessions=1,
-                    num_groups=6,
-                    test_groups=2,
-                    embargo_pct=0.01,
+                cpcv_rec = _cached_cpcv_profile(
+                    selected_ticker,
+                    len(df_obs),
+                    latest_session,
+                    df_obs,
                 )
                 st.markdown("---")
                 st.subheader("🔁 Marcos López de Prado (2018) Combinatorial Purged Cross-Validation (CPCV)")
@@ -195,27 +234,37 @@ def render_model_performance_tab(
         st.subheader(f"Quantitative Feature Signals ({selected_model_family})")
         st.caption("Feature signals learned by direct models across forecasting horizons.")
 
-        # Train models to inspect weights
-        forecaster.fit(df_obs)
         horizon_choice = st.selectbox("Select Horizon for Feature Breakdown", options=["1_SESSION", "5_SESSIONS", "21_SESSIONS"])
-        coefs = forecaster.get_feature_importances(horizon_choice)
+        try:
+            all_coefs = _cached_feature_importances(
+                selected_ticker,
+                selected_model_family,
+                len(df_obs),
+                latest_session,
+                df_obs,
+            )
+            coefs = all_coefs.get(horizon_choice, {})
+        except Exception as imp_ex:
+            st.warning(f"Feature importance breakdown unavailable: {imp_ex}")
+            coefs = {}
 
-        df_coefs = pd.DataFrame([
-            {"Feature": k, "Weight": v} for k, v in coefs.items()
-        ]).sort_values("Weight", key=abs, ascending=True)
+        if coefs:
+            df_coefs = pd.DataFrame([
+                {"Feature": k, "Weight": v} for k, v in coefs.items()
+            ]).sort_values("Weight", key=abs, ascending=True)
 
-        fig_coef = go.Figure()
-        colors = ["#00E676" if w >= 0 else "#FF1744" for w in df_coefs["Weight"]]
-        fig_coef.add_trace(go.Bar(
-            y=df_coefs["Feature"],
-            x=df_coefs["Weight"],
-            orientation="h",
-            marker=dict(color=colors),
-        ))
-        fig_coef.update_layout(
-            template="plotly_dark",
-            xaxis_title="Standardized Ridge Regression Coefficient (Beta)",
-            yaxis_title="Quantitative Feature Signal",
-            margin=dict(l=20, r=20, t=30, b=20),
-        )
-        st.plotly_chart(fig_coef, use_container_width=True)
+            fig_coef = go.Figure()
+            colors = ["#00E676" if w >= 0 else "#FF1744" for w in df_coefs["Weight"]]
+            fig_coef.add_trace(go.Bar(
+                y=df_coefs["Feature"],
+                x=df_coefs["Weight"],
+                orientation="h",
+                marker=dict(color=colors),
+            ))
+            fig_coef.update_layout(
+                template="plotly_dark",
+                xaxis_title="Standardized Feature Weight / Importance",
+                yaxis_title="Quantitative Feature Signal",
+                margin=dict(l=20, r=20, t=30, b=20),
+            )
+            st.plotly_chart(fig_coef, use_container_width=True)

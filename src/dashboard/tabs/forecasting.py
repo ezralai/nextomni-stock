@@ -65,16 +65,20 @@ def render_forecasting_tab(
         latest_price = float(df_obs.iloc[-1][PRICE_COLUMN])
         latest_date = str(df_obs.iloc[-1]["session_date"])
 
-        with st.spinner(f"Loading/evaluating Multi-Horizon {selected_model_family} forecasts..."):
-            forecasts, model_loaded = _cached_multi_horizon_forecasts(
-                selected_ticker,
-                selected_exchange,
-                selected_model_family,
-                len(df_obs),
-                latest_date,
-                df_obs,
-                confidence_level=0.80,
-            )
+        try:
+            with st.spinner(f"Loading/evaluating Multi-Horizon {selected_model_family} forecasts..."):
+                forecasts, model_loaded = _cached_multi_horizon_forecasts(
+                    selected_ticker,
+                    selected_exchange,
+                    selected_model_family,
+                    len(df_obs),
+                    latest_date,
+                    df_obs,
+                    confidence_level=0.80,
+                )
+        except Exception as fc_ex:
+            st.error(f"Unable to generate {selected_model_family} forecasts for {selected_ticker}: {fc_ex}")
+            return
         if not model_loaded:
             st.success(f"Trained and saved {selected_model_family} model artifacts for {selected_ticker}.")
 
