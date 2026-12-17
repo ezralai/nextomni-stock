@@ -27,6 +27,7 @@ from src.security.validators import (
     SecurityValidationError,
     assert_finite_number,
     validate_model_filepath,
+    validate_session_date,
 )
 
 VALID_PREDICTION_STATUSES = {
@@ -108,6 +109,9 @@ def init_db(db_path: Optional[Path] = None) -> None:
                     retrieved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
                 """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_raw_payloads_retrieved ON raw_provider_payloads(retrieved_at);"
             )
 
             # 4. Corporate actions table (Dividends and Stock Splits)
@@ -327,34 +331,49 @@ def save_observations(
         if col not in df.columns:
             raise ValueError(f"Missing required column in observations DataFrame: '{col}'")
 
-    records = [
-        (
-            str(ticker),
-            str(exchange),
-            str(session_date),
-            float(open_p),
-            float(high_p),
-            float(low_p),
-            float(close_p),
-            float(adj_close_p),
-            int(volume),
-            str(data_status),
-            str(provider),
+    records: List[tuple] = []
+    for ticker, exchange, session_date, open_p, high_p, low_p, close_p, adj_close_p, volume, data_status, provider in zip(
+        df["ticker"],
+        df["exchange"],
+        df["session_date"],
+        df["open"],
+        df["high"],
+        df["low"],
+        df["close"],
+        df["adj_close"],
+        df["volume"],
+        df["data_status"],
+        df["provider"],
+    ):
+        o_val = assert_finite_number(open_p, "open")
+        h_val = assert_finite_number(high_p, "high")
+        l_val = assert_finite_number(low_p, "low")
+        c_val = assert_finite_number(close_p, "close")
+        ac_val = assert_finite_number(adj_close_p, "adj_close")
+        if min(o_val, h_val, l_val, c_val, ac_val) <= 0.0:
+            raise SecurityValidationError(
+                f"Observation prices must be strictly positive for {ticker} on {session_date}."
+            )
+        v_val = assert_finite_number(volume, "volume")
+        if v_val < 0.0:
+            raise SecurityValidationError(
+                f"Observation volume must be non-negative for {ticker} on {session_date}, got {v_val}."
+            )
+        records.append(
+            (
+                str(ticker),
+                str(exchange),
+                str(session_date),
+                o_val,
+                h_val,
+                l_val,
+                c_val,
+                ac_val,
+                int(v_val),
+                str(data_status),
+                str(provider),
+            )
         )
-        for ticker, exchange, session_date, open_p, high_p, low_p, close_p, adj_close_p, volume, data_status, provider in zip(
-            df["ticker"],
-            df["exchange"],
-            df["session_date"],
-            df["open"],
-            df["high"],
-            df["low"],
-            df["close"],
-            df["adj_close"],
-            df["volume"],
-            df["data_status"],
-            df["provider"],
-        )
-    ]
 
     conn = get_connection(db_path)
     try:
@@ -389,17 +408,22 @@ def get_observations(
     db_path: Optional[Path] = None,
 ) -> pd.DataFrame:
     """Retrieve chronologically ordered market observations for a ticker."""
+    clean_start = validate_session_date(start_date) if start_date else None
+    clean_end = validate_session_date(end_date) if end_date else None
+    if clean_start and clean_end and clean_start > clean_end:
+        raise ValueError(f"start_date ({clean_start}) cannot be after end_date ({clean_end}).")
+
     conn = get_connection(db_path)
     try:
         query = "SELECT * FROM market_observations WHERE ticker = ?"
         params: List[Any] = [ticker]
 
-        if start_date:
+        if clean_start:
             query += " AND session_date >= ?"
-            params.append(start_date)
-        if end_date:
+            params.append(clean_start)
+        if clean_end:
             query += " AND session_date <= ?"
-            params.append(end_date)
+            params.append(clean_end)
 
         query += " ORDER BY session_date ASC;"
 
