@@ -28,14 +28,27 @@ def _ensure_db_initialized() -> bool:
     return True
 
 
+@st.cache_resource
+def _get_monitor_service() -> MarketMonitorService:
+    """Reuse a single MarketMonitorService instance per Streamlit process to preserve provider caches."""
+    return MarketMonitorService()
+
+
 # -----------------------------------------------------------------------------
 # Data Loading & Caching Helpers
 # -----------------------------------------------------------------------------
 @st.cache_data(ttl=30)
+def _load_cached_market_quotes() -> List[MarketQuote]:
+    """Fetch live quotes with 30s Streamlit TTL caching via shared monitor service."""
+    return _get_monitor_service().get_multi_quotes(force_refresh=False)
+
+
 def load_market_quotes(force_refresh: bool = False) -> List[MarketQuote]:
     """Fetch live quotes with operational session state across all default tickers."""
-    service = MarketMonitorService()
-    return service.get_multi_quotes(force_refresh=force_refresh)
+    if force_refresh:
+        _load_cached_market_quotes.clear()
+        return _get_monitor_service().get_multi_quotes(force_refresh=True)
+    return _load_cached_market_quotes()
 
 
 @st.cache_data(ttl=60)
@@ -55,14 +68,13 @@ def load_predictions_data(status: Optional[str] = None, ticker: Optional[str] = 
 # -----------------------------------------------------------------------------
 def render_dashboard() -> None:
     """Render the full interactive Streamlit dashboard layout and modular tabs."""
-    _ensure_db_initialized()
-
     st.set_page_config(
         page_title="NextOmni Stock | Quantitative Intelligence",
         page_icon="📈",
         layout="wide",
         initial_sidebar_state="expanded",
     )
+    _ensure_db_initialized()
 
     css_path = Path(__file__).parent / "assets" / "omni-theme.css"
     if css_path.exists():

@@ -61,31 +61,40 @@ def render_audit_log_tab(
         with col_bk1:
             if st.button("📦 Create Atomic Database Backup", use_container_width=True):
                 with st.spinner("Executing non-blocking online SQLite backup..."):
-                    bk_path = backup_database()
-                    st.cache_data.clear()
-                    st.success(f"Snapshot created: `{bk_path.name}` ({bk_path.stat().st_size} bytes)")
+                    try:
+                        bk_path = backup_database()
+                        st.cache_data.clear()
+                        st.success(f"Snapshot created: `{bk_path.name}` ({bk_path.stat().st_size} bytes)")
+                    except Exception as exc:
+                        st.error(f"Database backup failed: {exc}")
         with col_bk2:
             if st.button("🧹 Vacuum Database & Compact Storage", use_container_width=True):
                 with st.spinner("Defragmenting B-trees and reclaiming disk pages..."):
-                    from src.data.db import vacuum_database
-                    v_res = vacuum_database()
-                    st.cache_data.clear()
-                    st.success(f"Compacted! Reclaimed {v_res['bytes_reclaimed']} bytes. Integrity: {v_res['integrity']}.")
+                    try:
+                        from src.data.db import vacuum_database
+                        v_res = vacuum_database()
+                        st.cache_data.clear()
+                        st.success(f"Compacted! Reclaimed {v_res['bytes_reclaimed']} bytes. Integrity: {v_res['integrity']}.")
+                    except Exception as exc:
+                        st.error(f"Database vacuum failed: {exc}")
 
     # Action: Reconcile Pending Button
     col_act, col_filter = st.columns([2, 3])
     with col_act:
         if st.button("⚖️ Run Session-Aware Reconciliation Daemon", use_container_width=True):
             with st.spinner("Checking closed exchange sessions and reconciling prices..."):
-                from src.evaluation.daemon import EvaluationDaemon
-                daemon = EvaluationDaemon()
-                res = daemon.run_once()
-                st.cache_data.clear()
-                m = res["reconciliation_metrics"]
-                st.toast(
-                    f"Reconciliation complete: {m.get('evaluated', 0)} evaluated, {m.get('awaiting', 0)} awaiting, {m.get('pending', 0)} pending future.",
-                    icon="⚖️"
-                )
+                try:
+                    from src.evaluation.daemon import EvaluationDaemon
+                    daemon = EvaluationDaemon()
+                    res = daemon.run_once()
+                    st.cache_data.clear()
+                    m = res["reconciliation_metrics"]
+                    st.toast(
+                        f"Reconciliation complete: {m.get('evaluated', 0)} evaluated, {m.get('awaiting', 0)} awaiting, {m.get('pending', 0)} pending future.",
+                        icon="⚖️"
+                    )
+                except Exception as exc:
+                    st.error(f"Reconciliation daemon failed: {exc}")
 
     with col_filter:
         status_filter = st.selectbox(
