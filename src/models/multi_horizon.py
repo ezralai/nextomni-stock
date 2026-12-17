@@ -38,7 +38,7 @@ from src.models.linear_model import LinearRegressionForecaster
 from src.models.splitter import align_forecasting_target
 from src.models.stacking import StackingForecaster
 from src.security.audit import sign_model_artifact, verify_model_artifact
-from src.security.validators import validate_model_family, validate_ticker
+from src.security.validators import validate_exchange, validate_model_family, validate_ticker
 
 
 
@@ -68,6 +68,21 @@ class MultiHorizonForecaster:
         }
         self.is_fitted: bool = False
 
+    def _gb_kwargs(self, horizon_key: str) -> Dict[str, Any]:
+        """Build horizon-adaptive GradientBoosting hyperparameters without duplicating defaults."""
+        kwargs = dict(self.model_kwargs)
+        if horizon_key == "1_SESSION":
+            kwargs.setdefault("max_depth", 1)
+            kwargs.setdefault("l2_regularization", 20.0)
+            kwargs.setdefault("min_samples_leaf", 30)
+            kwargs.setdefault("max_iter", 20)
+        else:
+            kwargs.setdefault("max_depth", 3)
+            kwargs.setdefault("l2_regularization", 1.0)
+            kwargs.setdefault("min_samples_leaf", 15)
+            kwargs.setdefault("max_iter", 50)
+        return kwargs
+
     def _create_forecaster(self, horizon_key: str = "1_SESSION") -> BaseForecaster:
         """Instantiate forecaster instance according to configured model family and horizon.
 
@@ -78,35 +93,15 @@ class MultiHorizonForecaster:
           benefiting from standard tree capacity (max_depth=3, l2=1.0, min_samples_leaf=15, max_iter=50).
         """
         if self.model_family == "gradient_boosting":
-            kwargs = dict(self.model_kwargs)
-            if horizon_key == "1_SESSION":
-                kwargs.setdefault("max_depth", 1)
-                kwargs.setdefault("l2_regularization", 20.0)
-                kwargs.setdefault("min_samples_leaf", 30)
-                kwargs.setdefault("max_iter", 20)
-            else:
-                kwargs.setdefault("max_depth", 3)
-                kwargs.setdefault("l2_regularization", 1.0)
-                kwargs.setdefault("min_samples_leaf", 15)
-                kwargs.setdefault("max_iter", 50)
             return GradientBoostingForecaster(
                 model_version=self.model_version,
-                **kwargs,
+                **self._gb_kwargs(horizon_key),
             )
         if self.model_family == "ensemble":
-            kwargs = dict(self.model_kwargs)
-            if horizon_key == "1_SESSION":
-                kwargs.setdefault("max_depth", 1)
-                kwargs.setdefault("l2_regularization", 20.0)
-                kwargs.setdefault("min_samples_leaf", 30)
-                kwargs.setdefault("max_iter", 20)
-            else:
-                kwargs.setdefault("max_depth", 3)
-                kwargs.setdefault("l2_regularization", 1.0)
-                kwargs.setdefault("min_samples_leaf", 15)
-                kwargs.setdefault("max_iter", 50)
             lin = LinearRegressionForecaster(alpha=self.alpha, model_version=self.model_version)
-            gb = GradientBoostingForecaster(model_version=self.model_version, **kwargs)
+            gb = GradientBoostingForecaster(
+                model_version=self.model_version, **self._gb_kwargs(horizon_key)
+            )
             h_sessions = self.horizons_map.get(horizon_key, 1)
             return ConvexEnsembleForecaster(
                 linear_forecaster=lin,
@@ -115,38 +110,20 @@ class MultiHorizonForecaster:
                 model_version=self.model_version,
             )
         if self.model_family == "adaptive_ensemble":
-            kwargs = dict(self.model_kwargs)
-            if horizon_key == "1_SESSION":
-                kwargs.setdefault("max_depth", 1)
-                kwargs.setdefault("l2_regularization", 20.0)
-                kwargs.setdefault("min_samples_leaf", 30)
-                kwargs.setdefault("max_iter", 20)
-            else:
-                kwargs.setdefault("max_depth", 3)
-                kwargs.setdefault("l2_regularization", 1.0)
-                kwargs.setdefault("min_samples_leaf", 15)
-                kwargs.setdefault("max_iter", 50)
             lin = LinearRegressionForecaster(alpha=self.alpha, model_version=self.model_version)
-            gb = GradientBoostingForecaster(model_version=self.model_version, **kwargs)
+            gb = GradientBoostingForecaster(
+                model_version=self.model_version, **self._gb_kwargs(horizon_key)
+            )
             return RegimeAdaptiveForecaster(
                 linear_forecaster=lin,
                 gb_forecaster=gb,
                 model_version=self.model_version,
             )
         if self.model_family == "stacking":
-            kwargs = dict(self.model_kwargs)
-            if horizon_key == "1_SESSION":
-                kwargs.setdefault("max_depth", 1)
-                kwargs.setdefault("l2_regularization", 20.0)
-                kwargs.setdefault("min_samples_leaf", 30)
-                kwargs.setdefault("max_iter", 20)
-            else:
-                kwargs.setdefault("max_depth", 3)
-                kwargs.setdefault("l2_regularization", 1.0)
-                kwargs.setdefault("min_samples_leaf", 15)
-                kwargs.setdefault("max_iter", 50)
             lin = LinearRegressionForecaster(alpha=self.alpha, model_version=self.model_version)
-            gb = GradientBoostingForecaster(model_version=self.model_version, **kwargs)
+            gb = GradientBoostingForecaster(
+                model_version=self.model_version, **self._gb_kwargs(horizon_key)
+            )
             h_sessions = self.horizons_map.get(horizon_key, 1)
             return StackingForecaster(
                 linear_forecaster=lin,
@@ -204,8 +181,7 @@ class MultiHorizonForecaster:
             raise RuntimeError("MultiHorizonForecaster must be fitted before predict_all_horizons.")
 
         ticker = validate_ticker(ticker)
-        if exchange not in SUPPORTED_EXCHANGES:
-            raise ValueError(f"Unsupported exchange '{exchange}'")
+        exchange = validate_exchange(exchange)
         if not math.isfinite(confidence_level) or not (0.0 < float(confidence_level) < 1.0):
             raise ValueError(f"confidence_level must be strictly between 0 and 1, got {confidence_level}")
 
@@ -230,23 +206,19 @@ class MultiHorizonForecaster:
             raise ValueError(f"Invalid non-positive origin price ({origin_price}) for {ticker}.")
         origin_ts = pd.Timestamp(origin_session)
 
-        # Resolve future trading sessions once for the maximum horizon
+        # Resolve future trading sessions strictly past origin_ts (works even if origin_ts is a holiday/weekend)
         max_h = max(self.horizons_map.values())
         sessions_ahead = cal.sessions_in_range(
-            origin_ts, origin_ts + pd.Timedelta(days=max_h * 7)
+            origin_ts, origin_ts + pd.Timedelta(days=max(max_h * 7, 14))
         )
-        sessions_list = list(sessions_ahead)
-        try:
-            origin_idx = sessions_list.index(origin_ts)
-        except ValueError:
-            origin_idx = -1
+        future_sessions = [s for s in sessions_ahead if s > origin_ts]
 
         forecasts = {}
 
         for h_key, h_sessions in self.horizons_map.items():
-            # Resolve target trading session date from precomputed session list
-            if origin_idx >= 0 and (origin_idx + h_sessions) < len(sessions_list):
-                target_ts = sessions_list[origin_idx + h_sessions]
+            # Resolve target trading session date from precomputed future sessions
+            if len(future_sessions) >= h_sessions:
+                target_ts = future_sessions[h_sessions - 1]
             else:
                 target_ts = origin_ts + pd.Timedelta(days=h_sessions)
 
@@ -348,6 +320,8 @@ class MultiHorizonForecaster:
         step_size: int = 1,
     ) -> Dict[str, Dict[str, Any]]:
         """Perform purged expanding-window walk-forward evaluations for each horizon."""
+        if min_train_sessions < 10:
+            raise ValueError(f"min_train_sessions must be >= 10, got {min_train_sessions}.")
         if step_size < 1:
             raise ValueError(f"step_size must be >= 1, got {step_size}.")
 
@@ -461,7 +435,7 @@ class MultiHorizonForecaster:
         )
         sign_model_artifact(meta_file)
         for h_key, model in self.models.items():
-            model.save(path / f"{h_key}.joblib")
+            model.save(path / f"{h_key}.joblib", base_dir=path)
         return path
 
     def get_feature_importances(self, horizon_key: str) -> Dict[str, float]:
@@ -531,6 +505,6 @@ class MultiHorizonForecaster:
 
 
         for h_key in instance.horizons_map.keys():
-            instance.models[h_key] = forecaster_cls.load(path / f"{h_key}.joblib")
+            instance.models[h_key] = forecaster_cls.load(path / f"{h_key}.joblib", base_dir=path)
         instance.is_fitted = True
         return instance
