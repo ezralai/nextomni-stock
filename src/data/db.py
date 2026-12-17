@@ -501,7 +501,7 @@ def save_corporate_actions(
             str(ticker),
             str(action_type).upper(),
             str(action_date),
-            float(value),
+            assert_finite_number(value, "corporate_action.value"),
         )
         for action_type, action_date, value in zip(
             actions_df["action_type"],
@@ -737,24 +737,24 @@ def verify_database_integrity(db_path: Optional[Path] = None) -> Dict[str, Any]:
     try:
         cur = conn.cursor()
 
-        cur.execute("SELECT * FROM predictions WHERE audit_hash IS NOT NULL;")
+        cur.execute("SELECT * FROM predictions;")
         pred_rows = [dict(row) for row in cur.fetchall()]
 
-        cur.execute("SELECT * FROM prediction_evaluations WHERE audit_hash IS NOT NULL;")
+        cur.execute("SELECT * FROM prediction_evaluations;")
         eval_rows = [dict(row) for row in cur.fetchall()]
     finally:
         conn.close()
 
     tampered_predictions = []
     for row in pred_rows:
-        expected = row.get("audit_hash", "")
-        if not verify_prediction_hash(row, expected):
+        expected = row.get("audit_hash")
+        if not isinstance(expected, str) or not expected or not verify_prediction_hash(row, expected):
             tampered_predictions.append(row["prediction_id"])
 
     tampered_evaluations = []
     for row in eval_rows:
-        expected = row.get("audit_hash", "")
-        if not verify_evaluation_hash(row, expected):
+        expected = row.get("audit_hash")
+        if not isinstance(expected, str) or not expected or not verify_evaluation_hash(row, expected):
             tampered_evaluations.append(row["prediction_id"])
 
     return {
@@ -799,6 +799,9 @@ def backup_database(
     else:
         target_path = validate_model_filepath(destination_path, base_dir=base_dir)
         target_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if target_path.resolve() == source_path.resolve():
+        raise ValueError(f"Backup destination cannot overwrite the active source database: {target_path}")
 
     src_conn = get_connection(source_path)
     dst_conn = sqlite3.connect(str(target_path))
@@ -850,7 +853,7 @@ def vacuum_database(db_path: Optional[Path] = None) -> Dict[str, Any]:
         # Check structural integrity
         integrity_rows = conn.execute("PRAGMA integrity_check;").fetchall()
         integrity_status = [row[0] for row in integrity_rows]
-        if "ok" not in integrity_status:
+        if integrity_status != ["ok"]:
             raise RuntimeError(f"Database integrity check failed: {integrity_status}")
 
         # Reclaim free pages and defragment
