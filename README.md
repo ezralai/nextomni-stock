@@ -186,7 +186,7 @@ pytest
 
 ---
 
-## Command-Line Interface (CLI) Guides
+## Command-Line Interface (CLI) Guide
 
 ```bash
 # 1. Sync historical data for default NYSE and Bursa Malaysia stocks
