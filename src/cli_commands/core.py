@@ -5,6 +5,7 @@ and audit commands modular while maintaining 100% re-export compatibility in src
 """
 
 import argparse
+import math
 from pathlib import Path
 import sys
 
@@ -46,9 +47,13 @@ def sync_command(args: argparse.Namespace) -> None:
                     start_date=start_date,
                     end_date=end_date,
                 )
+                missing_cnt = res.get(
+                    "missing_calendar_sessions_count",
+                    len(res.get("missing_calendar_sessions", [])),
+                )
                 print(
                     f"  -> {ticker}: Synced {res['sessions_synced']} sessions. "
-                    f"Missing calendar sessions: {res['missing_calendar_sessions_count']}"
+                    f"Missing calendar sessions: {missing_cnt}"
                 )
         return
 
@@ -329,17 +334,19 @@ def predict_command(args: argparse.Namespace) -> None:
     latest_obs = df.iloc[-1]
     origin_session = str(latest_obs["session_date"])
     origin_price = float(latest_obs["adj_close"])
-    if origin_price <= 0:
+    if not math.isfinite(origin_price) or origin_price <= 0:
         raise ValueError(f"Invalid non-positive origin price ({origin_price}) for {ticker}.")
 
-    # Resolve target session date using cached exchange calendar
+    # Resolve target session date strictly past origin_ts (works even if origin_ts is a holiday/weekend)
     cal = get_exchange_calendar(exchange)
     origin_ts = pd.Timestamp(origin_session)
-    sessions_ahead = cal.sessions_in_range(origin_ts, origin_ts + pd.Timedelta(days=horizon * 7))
-    try:
-        idx = list(sessions_ahead).index(origin_ts)
-        target_ts = sessions_ahead[idx + horizon]
-    except Exception:
+    sessions_ahead = cal.sessions_in_range(
+        origin_ts, origin_ts + pd.Timedelta(days=max(horizon * 7, 14))
+    )
+    future_sessions = [s for s in sessions_ahead if s > origin_ts]
+    if len(future_sessions) >= horizon:
+        target_ts = future_sessions[horizon - 1]
+    else:
         target_ts = cal.next_session(origin_ts)
     target_date_str = target_ts.strftime("%Y-%m-%d")
 
@@ -364,7 +371,11 @@ def predict_command(args: argparse.Namespace) -> None:
         horizon_map = {1: "1_SESSION", 5: "5_SESSIONS", 21: "21_SESSIONS"}
         h_key = horizon_map.get(horizon, "1_SESSION")
         forecaster = multi_forecaster.models[h_key]
-        feature_df, feat_cols = build_feature_matrix(df, include_target=False)
+        feature_df, feat_cols = build_feature_matrix(
+            df,
+            include_target=False,
+            include_microstructure=getattr(multi_forecaster, "include_microstructure", False),
+        )
         latest_features = feature_df.iloc[-1][feat_cols].to_frame().T
         pred_arr, low_arr, up_arr = forecaster.predict_interval(
             latest_features, p_origin=origin_price, confidence_level=confidence_level
