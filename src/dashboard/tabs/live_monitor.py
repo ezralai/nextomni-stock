@@ -62,12 +62,15 @@ def render_live_monitor_tab(
     with col_refresh:
         refresh_clicked = st.button("🔄 Force Refresh", use_container_width=True)
 
-    if refresh_clicked:
-        st.cache_data.clear()
-        quotes = load_market_quotes(force_refresh=True)
-        st.toast("Quotes refreshed directly from providers!", icon="✅")
-    else:
-        quotes = load_market_quotes()
+    try:
+        if refresh_clicked:
+            quotes = load_market_quotes(force_refresh=True)
+            st.toast("Quotes refreshed directly from providers!", icon="✅")
+        else:
+            quotes = load_market_quotes()
+    except Exception as q_ex:
+        st.error(f"Unable to fetch live market quotes: {q_ex}")
+        quotes = []
 
     records = []
     for q in quotes:
@@ -107,8 +110,12 @@ def render_live_monitor_tab(
 
         if st.button("🔍 Scan & Rank Asset Universe", use_container_width=True):
             with st.spinner("Screening cross-sectional asset universe..."):
-                from src.analytics.screener import screen_asset_universe
-                sc_results = screen_asset_universe(horizon_sessions=sc_horizon, model_family=sc_model)
+                try:
+                    from src.analytics.screener import screen_asset_universe
+                    sc_results = screen_asset_universe(horizon_sessions=sc_horizon, model_family=sc_model)
+                except Exception as sc_ex:
+                    st.error(f"Asset universe screening failed: {sc_ex}")
+                    sc_results = []
                 if sc_results:
                     sc_df = pd.DataFrame([
                         {
