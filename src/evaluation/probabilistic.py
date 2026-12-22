@@ -163,6 +163,11 @@ def evaluate_probabilistic_forecasts(
     Returns:
         ProbabilisticEvaluationReceipt summarizing CRPS, Pinball Losses, and Winkler Sharpness.
     """
+    if not math.isfinite(nominal_confidence) or not (0.0 < nominal_confidence < 1.0):
+        raise ValueError(
+            f"nominal_confidence must be finite and strictly in (0, 1), got {nominal_confidence}."
+        )
+
     if predictions_df.empty:
         return ProbabilisticEvaluationReceipt(
             ticker=None,
@@ -217,13 +222,22 @@ def evaluate_probabilistic_forecasts(
                 summary=f"Missing required prediction column '{col}'.",
             )
 
-    valid_df = df.dropna(subset=required)
-    valid_df = valid_df[
-        (valid_df[target_col] > 0)
-        & (valid_df[pred_col] > 0)
-        & (valid_df[lower_col] > 0)
-        & (valid_df[upper_col] > 0)
-    ]
+    t_num = pd.to_numeric(df[target_col], errors="coerce")
+    p_num = pd.to_numeric(df[pred_col], errors="coerce")
+    l_num = pd.to_numeric(df[lower_col], errors="coerce")
+    u_num = pd.to_numeric(df[upper_col], errors="coerce")
+
+    valid_mask = (
+        np.isfinite(t_num)
+        & np.isfinite(p_num)
+        & np.isfinite(l_num)
+        & np.isfinite(u_num)
+        & (t_num > 0)
+        & (p_num > 0)
+        & (l_num > 0)
+        & (u_num >= l_num)
+    )
+    valid_df = df[valid_mask]
 
     n_samples = len(valid_df)
     if n_samples < 3:
@@ -243,10 +257,10 @@ def evaluate_probabilistic_forecasts(
             summary=f"Insufficient evaluated predictions (sample_size={n_samples} < 3).",
         )
 
-    actuals = valid_df[target_col].values
-    preds = valid_df[pred_col].values
-    lowers = valid_df[lower_col].values
-    uppers = valid_df[upper_col].values
+    actuals = t_num[valid_mask].to_numpy(dtype=float)
+    preds = p_num[valid_mask].to_numpy(dtype=float)
+    lowers = l_num[valid_mask].to_numpy(dtype=float)
+    uppers = u_num[valid_mask].to_numpy(dtype=float)
 
     # Approximate implied Gaussian sigma from 80% CI: (Upper - Lower) / (2 * z_0.90)
     alpha = 1.0 - nominal_confidence

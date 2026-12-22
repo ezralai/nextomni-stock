@@ -162,7 +162,7 @@ def compute_expected_maximum_sharpe(
         Expected maximum daily Sharpe ratio under multiple testing.
     """
     n = max(1, int(num_trials))
-    if n <= 1 or trial_variance <= 1e-12:
+    if n <= 1 or not math.isfinite(trial_variance) or trial_variance <= 1e-12:
         return benchmark_sr_daily
 
     v = max(1e-12, float(trial_variance))
@@ -234,6 +234,16 @@ def compute_min_track_record_length(
         Minimum number of trading sessions required for statistical significance at (1 - alpha),
         or float('inf') if observed_sr <= benchmark_sr.
     """
+    if not math.isfinite(alpha) or not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be finite and strictly in (0, 1), got {alpha}.")
+    if not (
+        math.isfinite(observed_sr_daily)
+        and math.isfinite(benchmark_sr_daily)
+        and math.isfinite(skewness)
+        and math.isfinite(kurtosis)
+    ):
+        return float("inf")
+
     diff = observed_sr_daily - benchmark_sr_daily
     if diff <= 1e-8:
         return float("inf")
