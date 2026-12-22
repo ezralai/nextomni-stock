@@ -55,6 +55,8 @@ def calculate_mape(
 
     Guarded against zero or near-zero denominators using epsilon.
     """
+    if not np.isfinite(epsilon) or epsilon <= 0.0:
+        raise ValueError(f"epsilon must be finite and > 0, got {epsilon}.")
     y_true, y_pred = _align_finite_arrays(actual, predicted)
     if len(y_true) == 0:
         return 0.0
@@ -111,10 +113,12 @@ def calculate_information_ratio(
     """
     p_orig, p_act, p_pred = _align_finite_arrays(actual_origin, actual_target, predicted_target)
 
+    pos_mask = p_orig > 0.0
+    p_orig, p_act, p_pred = p_orig[pos_mask], p_act[pos_mask], p_pred[pos_mask]
     if len(p_orig) == 0:
         return 0.0
 
-    benchmark_ret = (p_act - p_orig) / np.maximum(p_orig, 1e-8)
+    benchmark_ret = (p_act - p_orig) / p_orig
     model_dir = np.sign(p_pred - p_orig)
     strategy_ret = model_dir * benchmark_ret
     active_ret = strategy_ret - benchmark_ret
@@ -142,6 +146,14 @@ def calculate_diebold_mariano_test(
     Uses a Bartlett / Newey-West HAC long-run variance estimator with lag h - 1
     to account for autocorrelation in overlapping multi-step forecast errors.
     """
+    if horizon < 1:
+        raise ValueError(f"horizon must be >= 1, got {horizon}.")
+    loss_norm = str(loss).strip().lower()
+    if loss_norm not in {"mae", "mse"}:
+        raise ValueError(f"loss must be 'mae' or 'mse', got '{loss}'.")
+    if not np.isfinite(alpha) or not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be finite and strictly in (0, 1), got {alpha}.")
+
     y_true, y_mod, y_base = _align_finite_arrays(actual_target, model_predicted, baseline_predicted)
     n = len(y_true)
 
@@ -152,12 +164,12 @@ def calculate_diebold_mariano_test(
             "one_sided_p_value": 1.0,
             "statistically_significant": False,
             "n_samples": int(n),
-            "loss": loss,
+            "loss": loss_norm,
         }
 
     e_mod = y_true - y_mod
     e_base = y_true - y_base
-    if loss == "mse":
+    if loss_norm == "mse":
         d = (e_mod ** 2) - (e_base ** 2)
     else:
         d = np.abs(e_mod) - np.abs(e_base)
@@ -182,7 +194,7 @@ def calculate_diebold_mariano_test(
             "one_sided_p_value": 1.0,
             "statistically_significant": False,
             "n_samples": int(n),
-            "loss": loss,
+            "loss": loss_norm,
         }
 
     dm_raw = d_mean / np.sqrt(long_run_var / n)
@@ -203,7 +215,7 @@ def calculate_diebold_mariano_test(
         "one_sided_p_value": round(one_sided_p, 4),
         "statistically_significant": bool(dm_stat < 0.0 and one_sided_p < alpha),
         "n_samples": int(n),
-        "loss": loss,
+        "loss": loss_norm,
     }
 
 
@@ -214,6 +226,8 @@ def calculate_directional_significance(
     alpha: float = 0.05,
 ) -> Dict[str, Any]:
     """Exact one-sided binomial test of directional accuracy vs 50% random walk."""
+    if not np.isfinite(alpha) or not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be finite and strictly in (0, 1), got {alpha}.")
     p_origin, p_target, p_pred = _align_finite_arrays(actual_origin, actual_target, predicted_target)
 
     if len(p_origin) == 0:
