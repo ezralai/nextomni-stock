@@ -54,9 +54,14 @@ def compute_amihud_illiquidity(
     Returns:
         Series of rolling Amihud illiquidity scaled by 10^6.
     """
-    dollar_vol = prices.astype(float) * volumes.astype(float)
+    if window < 1:
+        raise ValueError(f"Amihud window must be >= 1, got {window}.")
+
+    clean_p = pd.to_numeric(prices, errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0)
+    clean_v = pd.to_numeric(volumes, errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0)
+    dollar_vol = (clean_p * clean_v).fillna(0.0)
     safe_dollar_vol = np.maximum(dollar_vol, 1.0)
-    abs_ret = np.abs(returns.astype(float).replace([np.inf, -np.inf], np.nan))
+    abs_ret = np.abs(pd.to_numeric(returns, errors="coerce").replace([np.inf, -np.inf], np.nan))
 
     daily_illiq = (abs_ret / safe_dollar_vol) * 1e6
     min_p = max(1, min(window, 5))
@@ -90,8 +95,13 @@ def compute_corwin_schultz_spread(
     Returns:
         Series of estimated percentage bid-ask spread in [0, 1].
     """
-    h = np.maximum(high.astype(float), 1e-4)
-    l = np.maximum(low.astype(float), 1e-4)
+    if window < 1:
+        raise ValueError(f"Corwin-Schultz window must be >= 1, got {window}.")
+
+    h_clean = pd.to_numeric(high, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    l_clean = pd.to_numeric(low, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    h = np.maximum(h_clean, 1e-4)
+    l = np.maximum(l_clean, 1e-4)
     # Ensure high >= low
     h_adj = np.maximum(h, l)
 
@@ -141,10 +151,14 @@ def compute_kyle_lambda_proxy(
     Returns:
         Series of price impact sensitivity proxy.
     """
+    if window < 1:
+        raise ValueError(f"Kyle lambda window must be >= 1, got {window}.")
+
+    clean_v = pd.to_numeric(volumes, errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0).fillna(0.0)
     min_p_k = max(1, min(window, 5))
-    mean_v = volumes.rolling(window=window, min_periods=min_p_k).mean().fillna(1.0)
-    norm_vol = volumes / np.maximum(mean_v, 1.0)
-    abs_ret = np.abs(returns.astype(float).replace([np.inf, -np.inf], np.nan))
+    mean_v = clean_v.rolling(window=window, min_periods=min_p_k).mean().fillna(1.0)
+    norm_vol = clean_v / np.maximum(mean_v, 1.0)
+    abs_ret = np.abs(pd.to_numeric(returns, errors="coerce").replace([np.inf, -np.inf], np.nan))
 
     lambda_proxy = abs_ret / np.maximum(norm_vol, 0.01)
     rolling_lambda = lambda_proxy.rolling(window=window, min_periods=min_p_k).mean().fillna(0.0)
@@ -168,6 +182,9 @@ def evaluate_liquidity_profile(
     Returns:
         LiquidityReceipt with Amihud illiquidity, Corwin-Schultz spread %, and regime status.
     """
+    if window < 1:
+        raise ValueError(f"Liquidity window must be >= 1, got {window}.")
+
     n = len(df)
     if n < 15:
         return LiquidityReceipt(
@@ -183,23 +200,38 @@ def evaluate_liquidity_profile(
             summary=f"Insufficient sample observations ({n}/15 required) for liquidity audit.",
         )
 
-    clean = df.sort_values("session_date").reset_index(drop=True)
-    prices = clean[price_col].astype(float)
-    returns = prices.pct_change().fillna(0.0)
-    volumes = clean["volume"].astype(float) if "volume" in clean.columns else pd.Series(10000.0, index=clean.index)
+    if price_col not in df.columns:
+        raise ValueError(f"Price column '{price_col}' not found in DataFrame.")
 
-    high = clean["high"].astype(float) if "high" in clean.columns else prices * 1.005
-    low = clean["low"].astype(float) if "low" in clean.columns else prices * 0.995
+    clean = df.sort_values("session_date").reset_index(drop=True) if "session_date" in df.columns else df.reset_index(drop=True)
+    prices = pd.to_numeric(clean[price_col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    returns = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    volumes = (
+        pd.to_numeric(clean["volume"], errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0).fillna(0.0)
+        if "volume" in clean.columns
+        else pd.Series(10000.0, index=clean.index)
+    )
+
+    high = (
+        pd.to_numeric(clean["high"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        if "high" in clean.columns
+        else prices * 1.005
+    )
+    low = (
+        pd.to_numeric(clean["low"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        if "low" in clean.columns
+        else prices * 0.995
+    )
 
     amihud = compute_amihud_illiquidity(returns, prices, volumes, window=window)
     cs_spread = compute_corwin_schultz_spread(high, low, window=window)
-    dollar_vols = prices * volumes
+    dollar_vols = (prices.clip(lower=0.0) * volumes).replace([np.inf, -np.inf], np.nan).dropna()
 
     mean_illiq = float(amihud.mean())
     latest_illiq = float(amihud.iloc[-1])
     mean_spread_pct = float(cs_spread.mean() * 100.0)
     latest_spread_pct = float(cs_spread.iloc[-1] * 100.0)
-    mean_dv = float(dollar_vols.mean())
+    mean_dv = float(dollar_vols.mean()) if not dollar_vols.empty else 0.0
 
     # Liquidity regime classification
     if latest_spread_pct < 0.50 and latest_illiq < 1.0:

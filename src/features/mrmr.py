@@ -162,7 +162,7 @@ def select_mrmr_features(
     selected.append(best_first)
     unselected.remove(best_first)
     redundancy_map[best_first] = 0.0
-    mrmr_score_map[best_first] = relevance_map[best_first]
+    mrmr_score_map[best_first] = round(relevance_map[best_first], 4)
 
     history.append(
         MRMRStep(
@@ -300,9 +300,13 @@ def evaluate_mrmr_profile(
 
     # Target: expected percentage return r_{t+k} = (P_{t+k} - P_t) / P_t using canonical PRICE_COLUMN
     origin_col = PRICE_COLUMN if PRICE_COLUMN in feat_df.columns else "close"
-    p_t = feat_df[origin_col].values
-    p_tk = feat_df["target_price"].values
-    y = (p_tk - p_t) / np.maximum(p_t, 1e-8)
+    p_t_raw = pd.to_numeric(feat_df[origin_col], errors="coerce").to_numpy(dtype=float)
+    p_tk_raw = pd.to_numeric(feat_df["target_price"], errors="coerce").to_numpy(dtype=float)
+    pos_mask = np.isfinite(p_t_raw) & np.isfinite(p_tk_raw) & (p_t_raw > 0.0)
+    if int(np.sum(pos_mask)) < 15:
+        raise ValueError("Insufficient valid positive-price feature rows after alignment.")
+    X = feat_df.loc[pos_mask, candidate_cols].reset_index(drop=True)
+    y = (p_tk_raw[pos_mask] - p_t_raw[pos_mask]) / p_t_raw[pos_mask]
 
     return select_mrmr_features(
         X=X,
