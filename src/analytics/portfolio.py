@@ -74,6 +74,9 @@ def build_aligned_returns_matrix(
     Returns:
         DataFrame of aligned percentage daily returns indexed by session date.
     """
+    if int(min_sessions) < 2:
+        raise ValueError(f"min_sessions must be >= 2, got {min_sessions}.")
+
     returns_dict: Dict[str, pd.Series] = {}
 
     for ticker in tickers:
@@ -81,8 +84,8 @@ def build_aligned_returns_matrix(
         if obs_df.empty or len(obs_df) < min_sessions:
             continue
         clean = obs_df.sort_values("session_date").drop_duplicates(subset=["session_date"])
-        prices = clean[PRICE_COLUMN].astype(float)
-        ret = prices.pct_change().replace([np.inf, -np.inf], np.nan)
+        prices = pd.to_numeric(clean[PRICE_COLUMN], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        ret = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
         ret.index = clean["session_date"]
         ret = ret.dropna()
         returns_dict[ticker] = ret
@@ -135,12 +138,14 @@ def compute_ledoit_wolf_covariance(returns_df: pd.DataFrame) -> LedoitWolfReceip
         shrunk_cov = np.array([[float(shrunk_cov)]])
 
     try:
-        sample_cond = float(np.linalg.cond(sample_cov))
+        raw_sample_cond = float(np.linalg.cond(sample_cov))
+        sample_cond = raw_sample_cond if math.isfinite(raw_sample_cond) else 1e12
     except Exception:
         sample_cond = 1e6
 
     try:
-        shrunk_cond = float(np.linalg.cond(shrunk_cov))
+        raw_shrunk_cond = float(np.linalg.cond(shrunk_cov))
+        shrunk_cond = raw_shrunk_cond if math.isfinite(raw_shrunk_cond) else 1e12
     except Exception:
         shrunk_cond = 1.0
 
@@ -520,6 +525,10 @@ def optimize_alpha_portfolio(
 
     if not screener_records:
         raise ValueError("screener_records cannot be empty.")
+    if not math.isfinite(risk_free_rate):
+        raise ValueError(f"risk_free_rate must be finite, got {risk_free_rate}.")
+    if not math.isfinite(max_weight) or max_weight <= 0.0 or max_weight > 1.0:
+        raise ValueError(f"max_weight must be finite and in (0, 1], got {max_weight}.")
 
     tickers = [r.ticker for r in screener_records]
     horizon = screener_records[0].horizon_sessions
@@ -535,14 +544,19 @@ def optimize_alpha_portfolio(
         vol = 0.20
         cvar_val = 2.5
         if not obs.empty and len(obs) > 10:
-            prices = obs[PRICE_COLUMN].astype(float)
-            r_series = prices.pct_change().dropna()
-            vol = float(r_series.std() * math.sqrt(252))
-            losses = -r_series.values
-            v_cut = np.percentile(losses, 95.0)
-            tail = losses[losses >= v_cut]
-            cvar_val = float(np.mean(tail) * 100.0) if len(tail) > 0 else 2.5
-        vol = max(vol, 0.01)
+            ordered_obs = obs.sort_values("session_date") if "session_date" in obs.columns else obs
+            prices = pd.to_numeric(ordered_obs[PRICE_COLUMN], errors="coerce").replace([np.inf, -np.inf], np.nan)
+            r_series = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+            if len(r_series) > 1:
+                raw_vol = float(r_series.std() * math.sqrt(252))
+                if math.isfinite(raw_vol):
+                    vol = raw_vol
+                losses = -r_series.values
+                v_cut = np.percentile(losses, 95.0)
+                tail = losses[losses >= v_cut]
+                if len(tail) > 0 and math.isfinite(float(np.mean(tail))):
+                    cvar_val = float(np.mean(tail) * 100.0)
+        vol = max(vol, 0.01) if math.isfinite(vol) else 0.20
         ret_pct = float(exp_returns[0] * 100.0)
         sharpe = (exp_returns[0] - risk_free_rate) / vol
         return PortfolioReceipt(
