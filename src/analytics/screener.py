@@ -67,6 +67,8 @@ def screen_asset_universe(
     valid_family = validate_model_family(model_family)
     if int(horizon_sessions) < 1:
         raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
+    if int(min_observations) < 1:
+        raise ValueError(f"min_observations must be >= 1, got {min_observations}")
 
     stocks_df = get_all_stocks(exchange=valid_exchange, db_path=db_path)
     if stocks_df.empty:
@@ -87,9 +89,12 @@ def screen_asset_universe(
         sorted_obs = obs_df.sort_values("session_date", ascending=True).reset_index(drop=True)
 
         # Build feature matrix
-        feat_df, feat_cols = build_feature_matrix(
-            sorted_obs, include_target=True, horizon_sessions=horizon_sessions
-        )
+        try:
+            feat_df, feat_cols = build_feature_matrix(
+                sorted_obs, include_target=True, horizon_sessions=horizon_sessions
+            )
+        except ValueError:
+            continue
         valid_df = feat_df.dropna(subset=feat_cols).copy().reset_index(drop=True)
         train_data = valid_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
 
@@ -126,20 +131,20 @@ def screen_asset_universe(
         exp_ret_pct = round(exp_ret * 100.0, 2)
 
         # Directional Win Probability
-        res_std = getattr(model, "residual_std_", 0.02)
+        res_std = float(getattr(model, "residual_std_", 0.02))
+        safe_std = max(res_std, 1e-4) if math.isfinite(res_std) and res_std > 0 else 0.02
         win_prob, conviction = calculate_directional_probability(
             expected_return=exp_ret,
-            residual_std=res_std if res_std > 0 else 0.02,
+            residual_std=safe_std,
         )
 
         # 95% Cornish-Fisher VaR downside risk
-        trailing_returns = sorted_obs[PRICE_COLUMN].pct_change().dropna().tail(60).tolist()
+        trailing_returns = sorted_obs[PRICE_COLUMN].pct_change(fill_method=None).dropna().tail(60).tolist()
         cf_var_pct = round(
             float(calculate_var_cornish_fisher(trailing_returns, confidence_level=0.95)) * 100.0, 2
         )
 
         # Predicted Sharpe / Conviction-to-Risk Ratio
-        safe_std = max(res_std, 1e-4)
         pred_sharpe = round(float(exp_ret / safe_std), 3)
 
         records.append({

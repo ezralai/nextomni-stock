@@ -178,7 +178,8 @@ def compute_multi_horizon_risk_profile(
     if df.empty or PRICE_COLUMN not in df.columns:
         return {}
 
-    raw_prices = pd.to_numeric(df[PRICE_COLUMN], errors="coerce").to_numpy(dtype=float)
+    ordered_df = df.sort_values("session_date", ascending=True) if "session_date" in df.columns else df
+    raw_prices = pd.to_numeric(ordered_df[PRICE_COLUMN], errors="coerce").to_numpy(dtype=float)
     prices = raw_prices[np.isfinite(raw_prices) & (raw_prices > 0)]
     if len(prices) < 15:
         return {}
@@ -247,10 +248,13 @@ def simulate_macro_stress_scenarios(
     Returns:
         List of scenario impact summaries including estimated loss percentage and dollars.
     """
+    if not math.isfinite(position_value) or float(position_value) < 0.0:
+        raise ValueError(f"position_value must be finite and >= 0, got {position_value}.")
     if len(df) < 5 or price_col not in df.columns:
         return []
 
-    raw_prices = pd.to_numeric(df[price_col], errors="coerce").to_numpy(dtype=float)
+    ordered_df = df.sort_values("session_date", ascending=True) if "session_date" in df.columns else df
+    raw_prices = pd.to_numeric(ordered_df[price_col], errors="coerce").to_numpy(dtype=float)
     prices = raw_prices[np.isfinite(raw_prices) & (raw_prices > 0)]
     if len(prices) < 2:
         return []
