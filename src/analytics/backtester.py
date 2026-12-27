@@ -59,6 +59,8 @@ def calculate_sharpe_ratio(
     Returns:
         Annualized Sharpe ratio (returns 0.0 if standard deviation is zero).
     """
+    if int(periods_per_year) < 1:
+        raise ValueError(f"periods_per_year must be >= 1, got {periods_per_year}.")
     arr = np.asarray(returns, dtype=float)
     clean = arr[np.isfinite(arr)]
     if len(clean) < 2:
@@ -89,6 +91,8 @@ def calculate_sortino_ratio(
     Returns:
         Annualized Sortino ratio (returns 0.0 if downside deviation is zero).
     """
+    if int(periods_per_year) < 1:
+        raise ValueError(f"periods_per_year must be >= 1, got {periods_per_year}.")
     arr = np.asarray(returns, dtype=float)
     clean = arr[np.isfinite(arr)]
     if len(clean) < 2:
@@ -114,6 +118,7 @@ def calculate_max_drawdown(equity: Union[np.ndarray, pd.Series, List[float]]) ->
         Max drawdown as positive percentage (e.g. 15.5 for 15.5% drawdown).
     """
     eq = np.asarray(equity, dtype=float)
+    eq = eq[np.isfinite(eq)]
     if len(eq) < 2:
         return 0.0
 
@@ -143,6 +148,7 @@ def _clone_forecaster(forecaster: BaseForecaster, purge_gap: int) -> BaseForecas
             linear_forecaster=_clone_forecaster(forecaster.linear_model, purge_gap),
             gb_forecaster=_clone_forecaster(forecaster.gb_model, purge_gap),
             n_splits=forecaster.n_splits,
+            min_fold_size=forecaster.min_fold_size,
             purge_gap=max(purge_gap, getattr(forecaster, "purge_gap", 0)),
             model_version=forecaster.model_version,
         )
@@ -208,12 +214,16 @@ def run_forecast_backtest(
         raise ValueError(f"Invalid sizing_mode '{sizing_mode}'. Must be one of {sorted(list(valid_sizing))}")
     if int(horizon_sessions) < 1:
         raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
-    if float(fee_bps) < 0.0:
-        raise ValueError(f"fee_bps must be >= 0, got {fee_bps}")
-    if float(target_annual_vol) <= 0.0:
-        raise ValueError(f"target_annual_vol must be > 0, got {target_annual_vol}")
-    if float(max_leverage) <= 0.0:
-        raise ValueError(f"max_leverage must be > 0, got {max_leverage}")
+    if int(min_train_sessions) < 10:
+        raise ValueError(f"min_train_sessions must be >= 10, got {min_train_sessions}")
+    if not np.isfinite(fee_bps) or float(fee_bps) < 0.0:
+        raise ValueError(f"fee_bps must be finite and >= 0, got {fee_bps}")
+    if not np.isfinite(threshold_return_bps):
+        raise ValueError(f"threshold_return_bps must be finite, got {threshold_return_bps}")
+    if not np.isfinite(target_annual_vol) or float(target_annual_vol) <= 0.0:
+        raise ValueError(f"target_annual_vol must be finite and > 0, got {target_annual_vol}")
+    if not np.isfinite(max_leverage) or float(max_leverage) <= 0.0:
+        raise ValueError(f"max_leverage must be finite and > 0, got {max_leverage}")
     valid_family = validate_model_family(model_family) if forecaster is None else model_family
     data = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
     n_total = len(data)
@@ -294,7 +304,7 @@ def run_forecast_backtest(
                 # Rolling 20-session historical volatility from training fold (strictly <= t)
                 p_hist = p_tr.tail(21)
                 if len(p_hist) >= 5:
-                    pct_changes = p_hist.pct_change().dropna()
+                    pct_changes = p_hist.pct_change(fill_method=None).dropna()
                     hist_vol = float(pct_changes.std(ddof=1) * np.sqrt(252))
                 else:
                     hist_vol = target_annual_vol
@@ -305,7 +315,7 @@ def run_forecast_backtest(
             elif sizing_mode == "half_kelly":
                 p_hist = p_tr.tail(21)
                 if len(p_hist) >= 5:
-                    pct_changes = p_hist.pct_change().dropna()
+                    pct_changes = p_hist.pct_change(fill_method=None).dropna()
                     var_daily = float(pct_changes.var(ddof=1))
                 else:
                     var_daily = 0.0004
@@ -343,8 +353,8 @@ def run_forecast_backtest(
     bench_equity = [100.0]
 
     for s_ret, a_ret in zip(strat_returns, asset_returns):
-        strat_equity.append(strat_equity[-1] * (1.0 + s_ret))
-        bench_equity.append(bench_equity[-1] * (1.0 + a_ret))
+        strat_equity.append(max(0.0, strat_equity[-1] * (1.0 + s_ret)))
+        bench_equity.append(max(0.0, bench_equity[-1] * (1.0 + a_ret)))
 
     strat_eq_arr = np.array(strat_equity[1:])
     bench_eq_arr = np.array(bench_equity[1:])
@@ -354,14 +364,14 @@ def run_forecast_backtest(
 
     n_periods = len(strat_returns)
     years = max(n_periods / (252.0 / horizon_sessions), 0.1)
-    ann_return_pct = float(((strat_eq_arr[-1] / 100.0) ** (1.0 / years) - 1.0) * 100.0)
+    if strat_eq_arr[-1] > 0.0:
+        ann_return_pct = float(((strat_eq_arr[-1] / 100.0) ** (1.0 / years) - 1.0) * 100.0)
+    else:
+        ann_return_pct = -100.0
 
-    annualized_sharpe = calculate_sharpe_ratio(
-        strat_returns, periods_per_year=int(252 / horizon_sessions)
-    )
-    annualized_sortino = calculate_sortino_ratio(
-        strat_returns, periods_per_year=int(252 / horizon_sessions)
-    )
+    periods_yr = max(1, int(round(252.0 / horizon_sessions)))
+    annualized_sharpe = calculate_sharpe_ratio(strat_returns, periods_per_year=periods_yr)
+    annualized_sortino = calculate_sortino_ratio(strat_returns, periods_per_year=periods_yr)
     max_dd_pct = calculate_max_drawdown(strat_eq_arr)
 
     # Win rate and profit factor on active positions
