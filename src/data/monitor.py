@@ -6,6 +6,7 @@ exchange session state tracking, and clear data latency labeling.
 
 from dataclasses import dataclass, replace
 import math
+from numbers import Integral
 import threading
 import time
 from typing import Dict, List, Optional, Tuple
@@ -46,7 +47,11 @@ class MarketMonitorService:
         provider: Optional[BaseMarketDataProvider] = None,
         cache_ttl_seconds: int = 60,
     ):
-        if int(cache_ttl_seconds) < 0:
+        if (
+            isinstance(cache_ttl_seconds, bool)
+            or not isinstance(cache_ttl_seconds, Integral)
+            or int(cache_ttl_seconds) < 0
+        ):
             raise ValueError(f"cache_ttl_seconds must be >= 0, got {cache_ttl_seconds}")
         self.provider = provider or TwelveDataProvider()
         self.cache_ttl = int(cache_ttl_seconds)
@@ -69,6 +74,8 @@ class MarketMonitorService:
 
     @staticmethod
     def _safe_float(val: object, default: float = 0.0) -> float:
+        if isinstance(val, bool):
+            return default
         try:
             f = float(val)  # type: ignore[arg-type]
             return f if math.isfinite(f) else default
@@ -114,10 +121,15 @@ class MarketMonitorService:
         prev_close = self._safe_float(quote_data.get("previous_close"), last_price)
         change = self._safe_float(quote_data.get("change"), last_price - prev_close)
         pct_change = self._safe_float(quote_data.get("pct_change"), 0.0)
-        currency = quote_data.get("currency", SUPPORTED_EXCHANGES.get(clean_exchange, None).currency if clean_exchange in SUPPORTED_EXCHANGES else "USD")
-        latency_badge = quote_data.get("status", "UNKNOWN")
-        provider_name = quote_data.get("provider", self.provider.name)
-        note = quote_data.get("note", "")
+        default_currency = (
+            SUPPORTED_EXCHANGES[clean_exchange].currency
+            if clean_exchange in SUPPORTED_EXCHANGES
+            else "USD"
+        )
+        currency = str(quote_data.get("currency") or default_currency)
+        latency_badge = str(quote_data.get("status") or "UNKNOWN")
+        provider_name = str(quote_data.get("provider") or self.provider.name)
+        note = str(quote_data.get("note") or "")
 
         quote = MarketQuote(
             ticker=clean_ticker,
@@ -138,8 +150,10 @@ class MarketMonitorService:
             note=note,
         )
 
-        with self._lock:
-            self._cache[cache_key] = (time.monotonic(), quote)
+        # Do not poison the TTL cache with ERROR quotes
+        if self.cache_ttl > 0 and latency_badge.upper() != "ERROR":
+            with self._lock:
+                self._cache[cache_key] = (time.monotonic(), quote)
         return quote
 
     def get_multi_quotes(
