@@ -4,6 +4,7 @@ Strictly preserves temporal ordering to prevent lookahead bias.
 """
 
 import math
+from numbers import Integral
 from typing import Tuple
 import pandas as pd
 
@@ -31,8 +32,9 @@ def align_forecasting_target(
         Note: The last `horizon_sessions` rows will have NaN for target_price because
         their future target sessions have not yet occurred.
     """
-    if int(horizon_sessions) < 1:
-        raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}.")
+    if isinstance(horizon_sessions, bool) or not isinstance(horizon_sessions, Integral) or int(horizon_sessions) < 1:
+        raise ValueError(f"horizon_sessions must be >= 1 (integer), got {horizon_sessions}.")
+    horizon_sessions = int(horizon_sessions)
     if "session_date" not in df.columns or price_col not in df.columns:
         raise ValueError(f"DataFrame must contain 'session_date' and '{price_col}' columns.")
     if df.empty or len(df) <= horizon_sessions:
@@ -69,10 +71,11 @@ def chronological_train_test_split(
     Returns:
         Tuple[pd.DataFrame, pd.DataFrame]: (train_df, test_df)
     """
-    if not math.isfinite(train_ratio) or not (0.1 <= train_ratio <= 0.9):
+    if isinstance(train_ratio, bool) or not math.isfinite(train_ratio) or not (0.1 <= train_ratio <= 0.9):
         raise ValueError(f"train_ratio must be between 0.1 and 0.9, got {train_ratio}.")
-    if purge_gap < 0:
-        raise ValueError(f"purge_gap must be >= 0, got {purge_gap}.")
+    if isinstance(purge_gap, bool) or not isinstance(purge_gap, Integral) or int(purge_gap) < 0:
+        raise ValueError(f"purge_gap must be an integer >= 0, got {purge_gap}.")
+    purge_gap = int(purge_gap)
 
     if len(df) < 5:
         raise ValueError("DataFrame too small to split chronologically.")

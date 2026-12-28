@@ -57,18 +57,31 @@ def compute_stock_analytics(df: pd.DataFrame) -> Tuple[pd.DataFrame, StockStatis
     """
     if df.empty or len(df) < 2:
         raise ValueError("DataFrame must contain at least 2 observations for exploratory analysis.")
+    if "session_date" not in df.columns or PRICE_COLUMN not in df.columns:
+        raise ValueError(f"DataFrame must contain 'session_date' and '{PRICE_COLUMN}' columns.")
 
     data = df.copy()
     data = data.sort_values("session_date", ascending=True).reset_index(drop=True)
 
     # 1. Price Returns
     # Simple daily return: (P_t - P_{t-1}) / P_{t-1}
-    price_series = pd.to_numeric(data[PRICE_COLUMN], errors="coerce").astype(float)
-    data["daily_return"] = price_series.pct_change().replace([np.inf, -np.inf], np.nan)
-    # Log return: ln(P_t / P_{t-1}) (guarded against non-positive prices)
+    price_series = (
+        pd.to_numeric(data[PRICE_COLUMN], errors="coerce")
+        .astype(float)
+        .replace([np.inf, -np.inf], np.nan)
+    )
+    valid_prices = price_series.dropna()
+    if len(valid_prices) < 2:
+        raise ValueError("DataFrame must contain at least 2 finite price observations for exploratory analysis.")
+
+    data["daily_return"] = (
+        price_series.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
+    )
+    # Log return: ln(P_t / P_{t-1}) (guarded against non-positive prices without log warnings)
     prev_price = price_series.shift(1)
     valid_ratio = (price_series > 0) & (prev_price > 0)
-    data["log_return"] = np.where(valid_ratio, np.log(price_series / prev_price), np.nan)
+    safe_ratio = np.where(valid_ratio, price_series / prev_price, np.nan)
+    data["log_return"] = np.log(safe_ratio)
 
     # 2. Moving Averages
     data["sma_5"] = price_series.rolling(window=5, min_periods=1).mean()
@@ -91,8 +104,8 @@ def compute_stock_analytics(df: pd.DataFrame) -> Tuple[pd.DataFrame, StockStatis
     # 5. Summary Statistics Calculation
     valid_returns = data["daily_return"].dropna()
     total_sessions = len(data)
-    first_price = float(price_series.iloc[0])
-    last_price = float(price_series.iloc[-1])
+    first_price = float(valid_prices.iloc[0])
+    last_price = float(valid_prices.iloc[-1])
 
     # Cumulative return over observed window
     cum_return = (last_price - first_price) / first_price if first_price > 0 else 0.0
@@ -117,24 +130,39 @@ def compute_stock_analytics(df: pd.DataFrame) -> Tuple[pd.DataFrame, StockStatis
     skew = raw_skew if math.isfinite(raw_skew) else 0.0
     kurt = raw_kurt if math.isfinite(raw_kurt) else 0.0
 
+    if "volume" in data.columns:
+        vol_series = (
+            pd.to_numeric(data["volume"], errors="coerce")
+            .astype(float)
+            .replace([np.inf, -np.inf], np.nan)
+            .clip(lower=0.0)
+        )
+        raw_avg_vol = float(vol_series.mean()) if not vol_series.isna().all() else 0.0
+        avg_daily_volume = raw_avg_vol if math.isfinite(raw_avg_vol) else 0.0
+    else:
+        avg_daily_volume = 0.0
+
+    ticker_val = str(data["ticker"].iloc[0]) if "ticker" in data.columns else "UNKNOWN"
+    exchange_val = str(data["exchange"].iloc[0]) if "exchange" in data.columns else "UNKNOWN"
+
     stats = StockStatistics(
-        ticker=str(data["ticker"].iloc[0]),
-        exchange=str(data["exchange"].iloc[0]),
+        ticker=ticker_val,
+        exchange=exchange_val,
         total_sessions=total_sessions,
         start_date=str(data["session_date"].iloc[0]),
         end_date=str(data["session_date"].iloc[-1]),
         first_price=round(first_price, 4),
         last_price=round(last_price, 4),
-        min_price=round(float(data[PRICE_COLUMN].min()), 4),
-        max_price=round(float(data[PRICE_COLUMN].max()), 4),
-        mean_price=round(float(data[PRICE_COLUMN].mean()), 4),
+        min_price=round(float(valid_prices.min()), 4),
+        max_price=round(float(valid_prices.max()), 4),
+        mean_price=round(float(valid_prices.mean()), 4),
         cumulative_return_pct=round(cum_return * 100, 2),
         annualized_return_pct=round(annualized_return * 100, 2),
         annualized_volatility_pct=round(ann_volatility * 100, 2),
         max_drawdown_pct=round(max_drawdown * 100, 2),
         skewness=round(skew, 3),
         kurtosis=round(kurt, 3),
-        avg_daily_volume=round(float(data["volume"].mean()), 0),
+        avg_daily_volume=round(avg_daily_volume, 0),
     )
 
     return data, stats
