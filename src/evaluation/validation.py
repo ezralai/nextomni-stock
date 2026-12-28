@@ -4,7 +4,10 @@ Implements expanding-window chronological cross-validation with side-by-side
 baseline benchmarking. Strictly prevents future lookahead leakage.
 """
 
+import math
+from numbers import Integral
 from typing import Any, Dict
+import numpy as np
 import pandas as pd
 
 from src.config import PRICE_COLUMN
@@ -25,9 +28,13 @@ class WalkForwardValidator:
         min_train_sessions: int = 120,
         step_size: int = 1,
     ):
-        if int(min_train_sessions) < 10:
+        if (
+            isinstance(min_train_sessions, bool)
+            or not isinstance(min_train_sessions, Integral)
+            or int(min_train_sessions) < 10
+        ):
             raise ValueError(f"min_train_sessions must be >= 10, got {min_train_sessions}")
-        if int(step_size) < 1:
+        if isinstance(step_size, bool) or not isinstance(step_size, Integral) or int(step_size) < 1:
             raise ValueError(f"step_size must be >= 1, got {step_size}")
         self.min_train_sessions = int(min_train_sessions)
         self.step_size = int(step_size)
@@ -48,16 +55,29 @@ class WalkForwardValidator:
         Returns:
             Dict[str, Any]: Comprehensive out-of-sample comparison report.
         """
-        if int(horizon_sessions) < 1:
+        if (
+            isinstance(horizon_sessions, bool)
+            or not isinstance(horizon_sessions, Integral)
+            or int(horizon_sessions) < 1
+        ):
             raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
+        horizon_sessions = int(horizon_sessions)
+        if isinstance(alpha, bool) or not math.isfinite(alpha) or alpha <= 0:
+            raise ValueError(f"alpha must be a finite positive number, got {alpha}")
 
         # 1. Build features and align target
         feature_df, feat_cols = build_feature_matrix(
             df, include_target=True, horizon_sessions=horizon_sessions
         )
 
-        # Drop the last horizon_sessions rows because their target hasn't happened yet
-        valid_df = feature_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
+        # Drop rows with missing, non-finite, or non-positive origin/target prices
+        valid_df = feature_df.dropna(subset=["target_price", PRICE_COLUMN]).copy()
+        orig_vals = pd.to_numeric(valid_df[PRICE_COLUMN], errors="coerce").to_numpy(dtype=float)
+        targ_vals = pd.to_numeric(valid_df["target_price"], errors="coerce").to_numpy(dtype=float)
+        finite_pos_mask = (
+            np.isfinite(orig_vals) & (orig_vals > 0) & np.isfinite(targ_vals) & (targ_vals > 0)
+        )
+        valid_df = valid_df.loc[finite_pos_mask].reset_index(drop=True)
 
         # Enforce horizon-purged training boundary: row i has target at i + h.
         # For target to be observed at or before test origin t, require i + h <= t,

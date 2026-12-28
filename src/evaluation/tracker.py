@@ -6,6 +6,7 @@ Implements immutable prediction recording, lifecycle state transitions
 
 from datetime import datetime
 import math
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 import uuid
@@ -16,6 +17,7 @@ from src.config import (
     DATABASE_PATH,
     PRICE_COLUMN,
     STATUS_AWAITING_ACTUAL,
+    STATUS_FAILED,
     STATUS_PENDING,
     SUPPORTED_EXCHANGES,
 )
@@ -77,17 +79,30 @@ class PredictionTracker:
         if val_origin_price <= 0 or val_predicted_price <= 0:
             raise SecurityValidationError("origin_price and predicted_price must be strictly positive.")
 
+        if (
+            isinstance(horizon_sessions, bool)
+            or not isinstance(horizon_sessions, Integral)
+            or int(horizon_sessions) < 1
+        ):
+            raise SecurityValidationError(f"horizon_sessions must be >= 1 (integer), got {horizon_sessions}")
         val_horizon = int(horizon_sessions)
-        if val_horizon < 1:
-            raise SecurityValidationError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
         if val_target_session <= val_origin_session:
             raise SecurityValidationError(
                 f"target_session_date ({val_target_session}) must be strictly after "
                 f"forecast_origin_session ({val_origin_session})."
             )
 
+        if not isinstance(model_name, str) or not model_name.strip():
+            raise SecurityValidationError("model_name must be a non-empty string.")
+        if not isinstance(model_version, str) or not model_version.strip():
+            raise SecurityValidationError("model_version must be a non-empty string.")
+
         val_lower = assert_finite_number(lower_bound, "lower_bound") if lower_bound is not None else None
         val_upper = assert_finite_number(upper_bound, "upper_bound") if upper_bound is not None else None
+        if val_lower is not None and val_lower <= 0:
+            raise SecurityValidationError(f"lower_bound must be strictly positive, got {val_lower}")
+        if val_upper is not None and val_upper <= 0:
+            raise SecurityValidationError(f"upper_bound must be strictly positive, got {val_upper}")
         if val_lower is not None and val_upper is not None and val_lower > val_upper:
             raise SecurityValidationError(
                 f"lower_bound ({val_lower}) cannot exceed upper_bound ({val_upper})."
@@ -152,8 +167,18 @@ class PredictionTracker:
             ticker = pred["ticker"]
             exchange = pred["exchange"]
             target_date = pred["target_session_date"]
-            origin_price = float(pred["origin_price"])
-            pred_price = float(pred["predicted_price"])
+            origin_price = float(pred["origin_price"]) if not pd.isna(pred["origin_price"]) else float("nan")
+            pred_price = float(pred["predicted_price"]) if not pd.isna(pred["predicted_price"]) else float("nan")
+
+            if not (
+                math.isfinite(origin_price)
+                and origin_price > 0
+                and math.isfinite(pred_price)
+                and pred_price > 0
+            ):
+                update_prediction_status(pred_id, STATUS_FAILED, db_path=self.db_path)
+                failed_count += 1
+                continue
 
             # 1. Check if target session is in the future
             if target_date > today_str:
