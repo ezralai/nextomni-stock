@@ -64,13 +64,13 @@ def detect_market_regime(df: pd.DataFrame) -> MarketRegimeReceipt:
         raise ValueError(f"Insufficient observations ({n}) for market regime detection (min 20 required).")
 
     current_price = float(prices.iloc[-1])
-    returns = prices.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+    returns = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
 
-    # Rolling 20-session volatility annualized
+    # Rolling 20-session volatility annualized (preserve true 0.0 vol on flat series)
     window_20_returns = returns.tail(20)
-    current_vol = float(window_20_returns.std(ddof=1) * math.sqrt(252)) if len(window_20_returns) > 1 else 0.15
-    if not math.isfinite(current_vol) or current_vol <= 0:
-        current_vol = 0.15
+    current_vol = float(window_20_returns.std(ddof=1) * math.sqrt(252)) if len(window_20_returns) > 1 else 0.0
+    if not math.isfinite(current_vol) or current_vol < 0.0:
+        current_vol = 0.0
 
     # Volatility percentile over past up to 252 sessions
     hist_window = min(n, 252)

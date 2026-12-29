@@ -7,6 +7,8 @@ and evaluation records to guarantee audit trail integrity at rest.
 import hashlib
 import hmac
 import json
+import math
+from numbers import Integral, Real
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -42,11 +44,16 @@ def _canonicalize_value(val: Any) -> Any:
     """Normalize values for deterministic hashing across platforms."""
     if isinstance(val, bool):
         return "1" if val else "0"
-    if isinstance(val, (int, )):
-        return str(val)
-    if isinstance(val, float):
-        # Round to 6 decimal places to prevent platform-dependent floating point drift
-        return f"{float(val):.6f}"
+    if isinstance(val, Integral):
+        return str(int(val))
+    if isinstance(val, Real):
+        f = float(val)
+        if not math.isfinite(f):
+            return "NON_FINITE"
+        # Normalize -0.0 (and values rounding to -0.000000) to +0.000000
+        if abs(f) < 5e-7:
+            f = 0.0
+        return f"{f:.6f}"
     if val is None:
         return ""
     return str(val).strip()
@@ -88,7 +95,7 @@ def compute_evaluation_audit_hash(eval_entry: Dict[str, Any]) -> str:
 
 def verify_prediction_hash(pred: Dict[str, Any], expected_hash: str) -> bool:
     """Verify if a prediction's fields match its stored audit hash using constant-time comparison."""
-    if not expected_hash:
+    if not isinstance(expected_hash, str) or not expected_hash.strip():
         return False
     computed = compute_prediction_audit_hash(pred)
     return hmac.compare_digest(computed.lower(), expected_hash.strip().lower())
@@ -96,7 +103,7 @@ def verify_prediction_hash(pred: Dict[str, Any], expected_hash: str) -> bool:
 
 def verify_evaluation_hash(eval_entry: Dict[str, Any], expected_hash: str) -> bool:
     """Verify if an evaluation record matches its stored audit hash using constant-time comparison."""
-    if not expected_hash:
+    if not isinstance(expected_hash, str) or not expected_hash.strip():
         return False
     computed = compute_evaluation_audit_hash(eval_entry)
     return hmac.compare_digest(computed.lower(), expected_hash.strip().lower())
@@ -124,7 +131,7 @@ def generate_audit_manifest(records: List[Dict[str, Any]]) -> str:
 
 def verify_audit_manifest(records: List[Dict[str, Any]], expected_manifest_hash: str) -> bool:
     """Verify whether an exported audit record collection matches its manifest signature."""
-    if not expected_manifest_hash:
+    if not isinstance(expected_manifest_hash, str) or not expected_manifest_hash.strip():
         return False
     computed = generate_audit_manifest(records)
     return hmac.compare_digest(computed.lower(), expected_manifest_hash.strip().lower())
