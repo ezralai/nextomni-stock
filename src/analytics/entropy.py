@@ -11,12 +11,12 @@ References:
     approximate entropy and sample entropy. Am J Physiol Heart Circ Physiol, 278(6), H2039-H2049.
 """
 
-import hashlib
 import hmac
 import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union
+from numbers import Integral
+from typing import Any, Dict, List, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -89,6 +89,13 @@ def calculate_permutation_entropy(
     Returns:
         Normalized Permutation Entropy in [0.0, 1.0].
     """
+    if isinstance(m, bool) or not isinstance(m, Integral):
+        raise ValueError(f"m must be an integer, got {m}")
+    if isinstance(tau, bool) or not isinstance(tau, Integral) or int(tau) < 1:
+        raise ValueError(f"tau must be an integer >= 1, got {tau}")
+    m = int(m)
+    tau = int(tau)
+
     s = np.asarray(series, dtype=float)
     s = s[np.isfinite(s)]
     n = len(s)
@@ -139,6 +146,12 @@ def calculate_sample_entropy(
     Returns:
         Sample Entropy value >= 0.0.
     """
+    if isinstance(m, bool) or not isinstance(m, Integral) or int(m) < 1:
+        raise ValueError(f"m must be an integer >= 1, got {m}")
+    if isinstance(r_factor, bool) or not math.isfinite(r_factor) or r_factor <= 0:
+        raise ValueError(f"r_factor must be a finite positive number, got {r_factor}")
+    m = int(m)
+
     s = np.asarray(series, dtype=float)
     s = s[np.isfinite(s)]
     n = len(s)
@@ -191,11 +204,18 @@ def evaluate_market_entropy_profile(
     Returns:
         Cryptographically signed MarketEntropyReceipt.
     """
+    if isinstance(window, bool) or not isinstance(window, Integral) or int(window) < 2:
+        raise ValueError(f"window must be an integer >= 2, got {window}")
+    if isinstance(m, bool) or not isinstance(m, Integral) or int(m) < 2:
+        raise ValueError(f"m must be an integer >= 2, got {m}")
+    window = int(window)
+    m = int(m)
+
     if isinstance(prices, pd.Series):
-        s = prices.dropna().astype(float)
+        s = pd.to_numeric(prices, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan).dropna()
         dates = [str(d) for d in s.index]
     else:
-        s = pd.Series(prices).dropna().astype(float)
+        s = pd.to_numeric(pd.Series(prices), errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan).dropna()
         dates = [f"t-{i}" for i in range(len(s))]
 
     n_sessions = len(s)
@@ -219,7 +239,6 @@ def evaluate_market_entropy_profile(
     # Compute trailing rolling permutation entropy
     s_vals = s.values
     win_size = min(window, n_sessions)
-    step = 1
 
     history_records: List[Dict[str, Any]] = []
     pe_values: List[float] = []

@@ -11,11 +11,11 @@ References:
     Concepts, Techniques and Tools. Princeton University Press, Chapter 5: "Extreme Value Theory".
 """
 
-import hashlib
 import hmac
+import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -87,7 +87,7 @@ def fit_generalized_pareto(
         Tuple of (xi_shape, beta_scale) where xi > 0 represents fat tails.
     """
     y = np.asarray(excesses, dtype=float)
-    y = y[y > 1e-12]
+    y = y[np.isfinite(y) & (y > 1e-12)]
     m = len(y)
     if m < 5:
         return 0.1, float(np.mean(y) if m > 0 else 0.01)
@@ -160,7 +160,13 @@ def calculate_evt_var_cvar(
     Returns:
         Dictionary with threshold u, xi, beta, var, cvar, and count of exceedances.
     """
+    if isinstance(quantile_threshold, bool) or not math.isfinite(quantile_threshold) or not (0.0 < quantile_threshold < 1.0):
+        raise ValueError(f"quantile_threshold must be strictly between 0 and 1, got {quantile_threshold}")
+    if isinstance(alpha, bool) or not math.isfinite(alpha) or not (0.0 < alpha < 1.0):
+        raise ValueError(f"alpha must be strictly between 0 and 1, got {alpha}")
+
     losses = np.asarray(losses, dtype=float)
+    losses = losses[np.isfinite(losses)]
     n = len(losses)
     if n < 20:
         return {
@@ -233,10 +239,12 @@ def evaluate_evt_tail_profile(
     Returns:
         Cryptographically signed EVTTailReceipt.
     """
-    if isinstance(prices, pd.Series):
-        s = prices.dropna().astype(float)
-    else:
-        s = pd.Series(prices).dropna().astype(float)
+    if isinstance(threshold_quantile, bool) or not math.isfinite(threshold_quantile) or not (0.0 < threshold_quantile < 1.0):
+        raise ValueError(f"threshold_quantile must be strictly between 0 and 1, got {threshold_quantile}")
+
+    raw_s = prices if isinstance(prices, pd.Series) else pd.Series(prices)
+    s = pd.to_numeric(raw_s, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    s = s[s > 0].dropna()
 
     n_sessions = len(s)
     if n_sessions < 30:
@@ -260,7 +268,7 @@ def evaluate_evt_tail_profile(
         )
 
     # Daily percentage losses: L = -(P_t - P_{t-1}) / P_{t-1} * 100
-    ret = s.pct_change().dropna().values
+    ret = s.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna().values
     losses = -ret * 100.0  # express as positive percentages for losses
 
     # Compute EVT VaR & CVaR at 95% and 99%
@@ -277,9 +285,11 @@ def evaluate_evt_tail_profile(
     std_loss = float(np.std(losses, ddof=1)) if len(losses) > 1 else 0.0
     gauss_var_99 = mu_loss + 2.3263 * std_loss
 
-    # Benchmark: Cornish-Fisher VaR 99%
-    skew_loss = float(stats.skew(losses)) if len(losses) > 2 else 0.0
-    kurt_loss = float(stats.kurtosis(losses)) if len(losses) > 3 else 0.0
+    # Benchmark: Cornish-Fisher VaR 99% (guard constant-series NaN skew/kurt)
+    raw_skew = float(stats.skew(losses)) if len(losses) > 2 else 0.0
+    raw_kurt = float(stats.kurtosis(losses)) if len(losses) > 3 else 0.0
+    skew_loss = raw_skew if math.isfinite(raw_skew) else 0.0
+    kurt_loss = raw_kurt if math.isfinite(raw_kurt) else 0.0
     z = 2.3263
     cf_z = z + (z**2 - 1.0) * skew_loss / 6.0 + (z**3 - 3.0 * z) * kurt_loss / 24.0 - (2.0 * z**3 - 5.0 * z) * (skew_loss**2) / 36.0
     cf_var_99 = mu_loss + cf_z * std_loss
