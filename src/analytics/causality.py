@@ -7,7 +7,8 @@ and rolling spread z-score signal generation across multi-asset universes.
 
 from dataclasses import asdict, dataclass
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from numbers import Integral
+from typing import Any, Dict, List, Tuple
 import numpy as np
 import pandas as pd
 import scipy.stats
@@ -65,7 +66,9 @@ def align_time_series(
     Returns:
         Tuple of aligned (clean_1, clean_2) series.
     """
-    df = pd.DataFrame({"s1": series_1, "s2": series_2}).dropna()
+    s1_clean = pd.to_numeric(series_1, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    s2_clean = pd.to_numeric(series_2, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    df = pd.DataFrame({"s1": s1_clean, "s2": s2_clean}).dropna().sort_index()
     return df["s1"], df["s2"]
 
 
@@ -95,6 +98,10 @@ def evaluate_granger_causality(
     Returns:
         GrangerCausalityReceipt with test statistics, p-value, and causality verdict.
     """
+    if isinstance(max_lag, bool) or not isinstance(max_lag, Integral) or int(max_lag) < 1:
+        raise ValueError(f"max_lag must be >= 1, got {max_lag}")
+    max_lag = int(max_lag)
+
     s1, s2 = align_time_series(source_series, target_series)
     x = s1.values.astype(float)
     y = s2.values.astype(float)
@@ -283,7 +290,7 @@ def evaluate_engle_granger_cointegration(
     elif adf_stat <= -3.04:
         p_val = 0.10 - 0.05 * (abs(adf_stat) - 3.04) / (3.34 - 3.04)
     else:
-        p_val = min(0.99, 0.10 + 0.90 * (1.0 - math.exp(max(-5.0, adf_stat + 3.04))))
+        p_val = min(0.99, max(0.10, 0.10 + 0.90 * (1.0 - math.exp(-max(0.0, adf_stat + 3.04)))))
 
     # Current spread and rolling z-score
     curr_spread = float(spread[-1])
@@ -343,6 +350,14 @@ def compute_cointegration_spread_zscore(
     Returns:
         DataFrame containing date, spread, rolling_mean, rolling_std, z_score, and signal.
     """
+    if isinstance(rolling_window, bool) or not isinstance(rolling_window, Integral) or int(rolling_window) < 2:
+        raise ValueError(f"rolling_window must be >= 2, got {rolling_window}")
+    rolling_window = int(rolling_window)
+    if isinstance(hedge_ratio, bool) or not math.isfinite(hedge_ratio):
+        raise ValueError(f"hedge_ratio must be finite, got {hedge_ratio}")
+    if isinstance(intercept, bool) or not math.isfinite(intercept):
+        raise ValueError(f"intercept must be finite, got {intercept}")
+
     s1, s2 = align_time_series(series_1, series_2)
     spread = s1 - (intercept + hedge_ratio * s2)
 
