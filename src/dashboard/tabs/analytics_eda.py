@@ -46,15 +46,28 @@ def render_analytics_eda_tab(
         st.warning(f"No historical observations found in SQLite database for {selected_ticker}.")
         if st.button(f"Sync 1-Year History for {selected_ticker} now"):
             with st.spinner("Downloading and syncing historical data..."):
-                pipe = DataPipeline()
-                end_d = datetime.now().strftime("%Y-%m-%d")
-                start_d = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
-                res = pipe.sync_stock(selected_ticker, selected_exchange, start_d, end_d)
-                st.success(f"Synced {res['sessions_synced']} trading sessions!")
-                st.cache_data.clear()
-                st.rerun()
+                try:
+                    pipe = DataPipeline()
+                    end_d = datetime.now().strftime("%Y-%m-%d")
+                    start_d = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
+                    res = pipe.sync_stock(selected_ticker, selected_exchange, start_d, end_d)
+                    st.success(f"Synced {res.get('sessions_synced', 0)} trading sessions!")
+                    if hasattr(load_stock_observations, "clear"):
+                        load_stock_observations.clear()
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Failed to sync historical data for {selected_ticker}: {exc}")
+    elif len(df_obs) < 2:
+        st.info(
+            f"At least 2 historical trading sessions are required for {selected_ticker} EDA "
+            f"(currently {len(df_obs)} session available)."
+        )
     else:
-        df_ind, stats = compute_stock_analytics(df_obs)
+        try:
+            df_ind, stats = compute_stock_analytics(df_obs)
+        except Exception as exc:
+            st.error(f"Unable to compute exploratory analytics for {selected_ticker}: {exc}")
+            return
         df_eda = df_obs
         hist_df = df_obs
         df = df_obs
@@ -65,13 +78,16 @@ def render_analytics_eda_tab(
 
         from src.analytics.regime import detect_market_regime
         if len(df_obs) >= 20:
-            regime_info = detect_market_regime(df_obs)
-            st.info(
-                f"🧭 **Market Regime:** `{regime_info.regime_label}` | "
-                f"**Sentiment Score:** `{regime_info.sentiment_score:+.2f}` | "
-                f"**Volatility State:** `{regime_info.volatility_regime}` ({regime_info.rolling_vol_annualized:.1f}% Ann, {regime_info.vol_percentile_1y:.1f}% 1Y Percentile) | "
-                f"**Trend State:** `{regime_info.trend_regime}`"
-            )
+            try:
+                regime_info = detect_market_regime(df_obs)
+                st.info(
+                    f"🧭 **Market Regime:** `{regime_info.regime_label}` | "
+                    f"**Sentiment Score:** `{regime_info.sentiment_score:+.2f}` | "
+                    f"**Volatility State:** `{regime_info.volatility_regime}` ({regime_info.rolling_vol_annualized:.1f}% Ann, {regime_info.vol_percentile_1y:.1f}% 1Y Percentile) | "
+                    f"**Trend State:** `{regime_info.trend_regime}`"
+                )
+            except Exception as exc:
+                st.warning(f"Market regime classification unavailable: {exc}")
 
         # Key Metrics Row
         c1, c2, c3, c4 = st.columns(4)
