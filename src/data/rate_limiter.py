@@ -5,6 +5,7 @@ to prevent API quota exhaustion and log automated provider failovers.
 """
 
 from dataclasses import asdict, dataclass
+from numbers import Integral
 import threading
 import time
 from typing import Dict, List, Optional
@@ -32,7 +33,11 @@ class ProviderQuotaTracker:
     def __init__(self, provider: str, max_requests_per_minute: int = 8):
         if not isinstance(provider, str) or not provider.strip():
             raise ValueError("provider must be a non-empty string.")
-        if int(max_requests_per_minute) < 1:
+        if (
+            isinstance(max_requests_per_minute, bool)
+            or not isinstance(max_requests_per_minute, Integral)
+            or int(max_requests_per_minute) < 1
+        ):
             raise ValueError(f"max_requests_per_minute must be >= 1, got {max_requests_per_minute}")
         self.provider = provider.strip()
         self.max_requests_per_minute = int(max_requests_per_minute)
@@ -103,15 +108,20 @@ _REGISTRY_LOCK = threading.Lock()
 
 
 def get_quota_tracker(provider: str, max_requests_per_minute: int = 8) -> ProviderQuotaTracker:
-    """Retrieve or create singleton quota tracker for a specific provider."""
+    """Retrieve or create singleton quota tracker for a specific provider (case-insensitive key)."""
     if not isinstance(provider, str) or not provider.strip():
         raise ValueError("provider must be a non-empty string.")
-    if int(max_requests_per_minute) < 1:
+    if (
+        isinstance(max_requests_per_minute, bool)
+        or not isinstance(max_requests_per_minute, Integral)
+        or int(max_requests_per_minute) < 1
+    ):
         raise ValueError(f"max_requests_per_minute must be >= 1, got {max_requests_per_minute}")
-    key = provider.strip()
+    display_name = provider.strip()
+    key = display_name.lower()
     with _REGISTRY_LOCK:
         if key not in _REGISTRY:
             _REGISTRY[key] = ProviderQuotaTracker(
-                provider=key, max_requests_per_minute=int(max_requests_per_minute)
+                provider=display_name, max_requests_per_minute=int(max_requests_per_minute)
             )
         return _REGISTRY[key]

@@ -63,6 +63,14 @@ class ExchangeSessionEngine:
         return get_exchange_calendar(exchange)
 
     @classmethod
+    def _is_trading_session(cls, cal, date_str: str) -> bool:
+        """Check if date_str is a trading session, falling back to weekday check if out of calendar bounds."""
+        try:
+            return bool(cal.is_session(date_str))
+        except Exception:
+            return pd.Timestamp(date_str).weekday() < 5
+
+    @classmethod
     def _find_next_session(cls, cal, date_str: str) -> pd.Timestamp:
         """Find next trading session from either a session date or non-session date."""
         try:
@@ -100,6 +108,8 @@ class ExchangeSessionEngine:
         if as_of is None:
             now_dt = datetime.now(tz)
         else:
+            if not isinstance(as_of, datetime):
+                raise TypeError(f"as_of must be a datetime instance or None, got {type(as_of).__name__}")
             if as_of.tzinfo is None:
                 now_dt = as_of.replace(tzinfo=tz)
             else:
@@ -127,7 +137,7 @@ class ExchangeSessionEngine:
             )
 
         # 2. Check Exchange Holiday
-        is_trading_day = cal.is_session(date_str)
+        is_trading_day = cls._is_trading_session(cal, date_str)
         if not is_trading_day:
             next_sess = cls._find_next_session(cal, date_str)
             next_open_str = f"{next_sess.strftime('%Y-%m-%d')} {cfg.session_open}:00"
