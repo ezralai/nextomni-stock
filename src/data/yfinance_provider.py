@@ -4,6 +4,7 @@ Retrieves historical OHLCV, dividends, and stock splits for NYSE and Bursa Malay
 """
 
 import math
+from numbers import Integral
 import threading
 import time
 from typing import Any, Dict, Tuple
@@ -23,8 +24,20 @@ class YahooFinanceProvider(BaseMarketDataProvider):
         quote_ttl_seconds: int = 30,
         history_ttl_seconds: int = 300,
     ):
-        self.quote_ttl_seconds = max(0, int(quote_ttl_seconds))
-        self.history_ttl_seconds = max(0, int(history_ttl_seconds))
+        if (
+            isinstance(quote_ttl_seconds, bool)
+            or not isinstance(quote_ttl_seconds, Integral)
+            or int(quote_ttl_seconds) < 0
+        ):
+            raise ValueError(f"quote_ttl_seconds must be >= 0, got {quote_ttl_seconds}")
+        if (
+            isinstance(history_ttl_seconds, bool)
+            or not isinstance(history_ttl_seconds, Integral)
+            or int(history_ttl_seconds) < 0
+        ):
+            raise ValueError(f"history_ttl_seconds must be >= 0, got {history_ttl_seconds}")
+        self.quote_ttl_seconds = int(quote_ttl_seconds)
+        self.history_ttl_seconds = int(history_ttl_seconds)
         self._lock = threading.Lock()
         self._quote_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
         self._history_cache: Dict[Tuple[str, str, str, str], Tuple[float, pd.DataFrame, Dict[str, Any]]] = {}
@@ -164,6 +177,7 @@ class YahooFinanceProvider(BaseMarketDataProvider):
         yf_ticker = yf.Ticker(symbol)
 
         records = []
+        had_error = False
         try:
             # Dividends
             dividends = yf_ticker.dividends
@@ -189,14 +203,14 @@ class YahooFinanceProvider(BaseMarketDataProvider):
                         {"action_date": date_str, "action_type": "SPLIT", "value": f_val}
                     )
         except Exception:
-            pass
+            had_error = True
 
         if not records:
             res_df = pd.DataFrame(columns=["action_date", "action_type", "value"])
         else:
             res_df = pd.DataFrame(records).sort_values("action_date").reset_index(drop=True)
 
-        if self.history_ttl_seconds > 0:
+        if self.history_ttl_seconds > 0 and not had_error:
             with self._lock:
                 self._actions_cache[cache_key] = (time.monotonic(), res_df.copy())
 
@@ -225,7 +239,12 @@ class YahooFinanceProvider(BaseMarketDataProvider):
 
         try:
             last_price = float(info.last_price)
-            prev_close = float(info.previous_close)
+            if not math.isfinite(last_price) or last_price <= 0:
+                raise ValueError(f"Non-finite or non-positive last_price: {last_price}")
+            raw_prev = getattr(info, "previous_close", last_price)
+            prev_close = float(raw_prev) if raw_prev is not None else last_price
+            if not math.isfinite(prev_close) or prev_close <= 0:
+                prev_close = last_price
             change = last_price - prev_close
             pct_change = (change / prev_close) * 100 if prev_close > 0 else 0.0
 
@@ -237,7 +256,7 @@ class YahooFinanceProvider(BaseMarketDataProvider):
                 "previous_close": prev_close,
                 "change": change,
                 "pct_change": pct_change,
-                "currency": getattr(info, "currency", "USD"),
+                "currency": getattr(info, "currency", None) or "USD",
                 "status": FEED_DELAYED,
                 "provider": self.name,
             }

@@ -4,6 +4,8 @@ Provides real-time quotes, rate-limiting guards (8 req/min for free tier),
 and seamless fallback to Yahoo Finance when API keys are absent or quotas are reached.
 """
 
+import math
+from numbers import Integral
 import os
 import threading
 import time
@@ -29,10 +31,22 @@ class TwelveDataProvider(BaseMarketDataProvider):
         quota_tracker: Optional[ProviderQuotaTracker] = None,
         quote_ttl_seconds: int = 0,
     ):
-        if int(quote_ttl_seconds) < 0:
+        if (
+            isinstance(max_requests_per_minute, bool)
+            or not isinstance(max_requests_per_minute, Integral)
+            or int(max_requests_per_minute) < 1
+        ):
+            raise ValueError(
+                f"max_requests_per_minute must be >= 1, got {max_requests_per_minute}"
+            )
+        if (
+            isinstance(quote_ttl_seconds, bool)
+            or not isinstance(quote_ttl_seconds, Integral)
+            or int(quote_ttl_seconds) < 0
+        ):
             raise ValueError(f"quote_ttl_seconds must be >= 0, got {quote_ttl_seconds}")
         self.api_key = api_key if api_key is not None else os.getenv("NEXTOMNI_STOCK_TWELVE_DATA_API_KEY", "")
-        self.max_requests_per_minute = max_requests_per_minute
+        self.max_requests_per_minute = int(max_requests_per_minute)
         self.quote_ttl_seconds = int(quote_ttl_seconds)
         self._lock = threading.Lock()
         self._quote_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
@@ -117,20 +131,46 @@ class TwelveDataProvider(BaseMarketDataProvider):
                 return fb_quote
 
             data = resp.json()
+            if not isinstance(data, dict):
+                raise ValueError("Twelve Data returned non-object JSON payload.")
             # Handle Twelve Data error responses (including HTTP 200 quota errors)
             if "code" in data and data.get("status") == "error":
                 self.quota_tracker.record_failover()
-                fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
+                fb_quote = dict(self.fallback.fetch_latest_quote(clean_ticker, clean_exchange))
                 err_msg = str(data.get("message", "API error")).replace(self.api_key, "***")
                 fb_quote["note"] = f"Twelve Data message: {err_msg}; fallback applied."
                 return fb_quote
 
-            # Successful real-time quote parsing
-            close_price = float(data.get("close", data.get("previous_close", 0.0)))
-            prev_close = float(data.get("previous_close", close_price))
-            change = float(data.get("change", close_price - prev_close))
-            pct_change = float(data.get("percent_change", (change / prev_close * 100) if prev_close > 0 else 0.0))
+            # Successful real-time quote parsing (reject non-finite/non-positive close)
+            raw_close = data.get("close") if data.get("close") is not None else data.get("previous_close")
+            close_price = float(raw_close) if raw_close is not None else float("nan")
+            if not math.isfinite(close_price) or close_price <= 0:
+                raise ValueError(f"Non-finite or non-positive Twelve Data close price: {raw_close}")
 
+            raw_prev = data.get("previous_close")
+            prev_close = float(raw_prev) if raw_prev is not None else close_price
+            if not math.isfinite(prev_close) or prev_close <= 0:
+                prev_close = close_price
+
+            raw_change = data.get("change")
+            change = float(raw_change) if raw_change is not None else (close_price - prev_close)
+            if not math.isfinite(change):
+                change = close_price - prev_close
+
+            raw_pct = data.get("percent_change")
+            pct_change = (
+                float(raw_pct)
+                if raw_pct is not None
+                else ((change / prev_close * 100) if prev_close > 0 else 0.0)
+            )
+            if not math.isfinite(pct_change):
+                pct_change = (change / prev_close * 100) if prev_close > 0 else 0.0
+
+            default_currency = (
+                SUPPORTED_EXCHANGES[clean_exchange].currency
+                if clean_exchange in SUPPORTED_EXCHANGES
+                else "USD"
+            )
             result = {
                 "ticker": clean_ticker,
                 "exchange": clean_exchange,
@@ -143,7 +183,7 @@ class TwelveDataProvider(BaseMarketDataProvider):
                 "high": float(data.get("high", 0.0)) if data.get("high") else None,
                 "low": float(data.get("low", 0.0)) if data.get("low") else None,
                 "volume": int(float(data["volume"])) if data.get("volume") else None,
-                "currency": data.get("currency", SUPPORTED_EXCHANGES.get(clean_exchange, None).currency if clean_exchange in SUPPORTED_EXCHANGES else "USD"),
+                "currency": str(data.get("currency") or default_currency),
                 "status": FEED_REALTIME,
                 "provider": self.name,
                 "timestamp": data.get("timestamp"),
@@ -154,7 +194,7 @@ class TwelveDataProvider(BaseMarketDataProvider):
             return result
         except Exception as e:
             self.quota_tracker.record_failover()
-            fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
+            fb_quote = dict(self.fallback.fetch_latest_quote(clean_ticker, clean_exchange))
             safe_err = str(e).replace(self.api_key, "***") if self.api_key else str(e)
             fb_quote["note"] = f"Twelve Data exception ({safe_err}); fallback applied."
             return fb_quote
