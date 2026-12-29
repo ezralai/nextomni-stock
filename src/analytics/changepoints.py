@@ -8,8 +8,8 @@ using conjugate Normal-Inverse-Gamma priors and Student-t predictive distributio
 """
 
 from dataclasses import asdict, dataclass
-import math
-from typing import Any, Dict, List, Optional, Tuple, Union
+from numbers import Integral
+from typing import Any, Dict, List, Tuple, Union
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -50,6 +50,13 @@ def compute_bocpd_series(
     Returns:
         Tuple of (mode_run_lengths, change_point_probs, detected_change_point_indices).
     """
+    if isinstance(hazard_lambda, bool) or not isinstance(hazard_lambda, Integral) or int(hazard_lambda) < 1:
+        raise ValueError(f"hazard_lambda must be an integer >= 1, got {hazard_lambda}")
+    if isinstance(max_run_length, bool) or not isinstance(max_run_length, Integral) or int(max_run_length) < 2:
+        raise ValueError(f"max_run_length must be an integer >= 2, got {max_run_length}")
+    hazard_lambda = int(hazard_lambda)
+    max_run_length = int(max_run_length)
+
     arr = np.asarray(returns, dtype=float)
     clean_mask = np.isfinite(arr)
     data = arr[clean_mask]
@@ -113,7 +120,12 @@ def compute_bocpd_series(
         # Truncate to max_run_length to maintain bounded O(1) memory
         if len(R_next) > max_run_length:
             R_next = R_next[:max_run_length]
-            R_next /= np.sum(R_next)
+            trunc_sum = float(np.sum(R_next))
+            if trunc_sum > 0:
+                R_next /= trunc_sum
+            else:
+                R_next = np.zeros(max_run_length, dtype=float)
+                R_next[0] = 1.0
 
         post = R_next
         mode_r = int(np.argmax(post))
@@ -166,6 +178,10 @@ def detect_bayesian_changepoints(
     Returns:
         ChangePointReceipt containing latest break probabilities and historical event dates.
     """
+    if isinstance(hazard_lambda, bool) or not isinstance(hazard_lambda, Integral) or int(hazard_lambda) < 1:
+        raise ValueError(f"hazard_lambda must be an integer >= 1, got {hazard_lambda}")
+    hazard_lambda = int(hazard_lambda)
+
     if df.empty or len(df) < 15:
         return ChangePointReceipt(
             ticker=ticker,
@@ -179,13 +195,22 @@ def detect_bayesian_changepoints(
             summary=f"Insufficient observations (sample_size={len(df)} < 15) for Bayesian change-point detection.",
         )
 
-    clean_df = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
+    clean_df = df.copy()
+    if "session_date" in clean_df.columns:
+        clean_df = clean_df.sort_values("session_date", ascending=True)
+    clean_df = clean_df.reset_index(drop=True)
+
     p_col = price_col if price_col in clean_df.columns else "close"
     if p_col not in clean_df.columns:
-        p_col = clean_df.columns[1]
+        p_col = clean_df.columns[1] if len(clean_df.columns) > 1 else clean_df.columns[0]
 
-    prices = pd.to_numeric(clean_df[p_col], errors="coerce").dropna()
-    returns = prices.pct_change().dropna().values
+    prices = (
+        pd.to_numeric(clean_df[p_col], errors="coerce")
+        .astype(float)
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna()
+    )
+    returns = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna().values
     n = len(returns)
 
     mode_r, cp_probs, break_indices = compute_bocpd_series(

@@ -9,11 +9,11 @@ References:
     John Wiley & Sons, Chapter 3: "Mean Reversion of Portfolios and Pairs".
 """
 
-import hashlib
 import hmac
+import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -111,6 +111,9 @@ class OnlineKalmanFilterPairsTracker:
         Returns:
             Tuple of (alpha_t, beta_t, innovation_error_e_t, z_score_t).
         """
+        if not (math.isfinite(float(y_t)) and math.isfinite(float(x_t))):
+            return float(self.theta[0]), float(self.theta[1]), 0.0, 0.0
+
         # 1. State prediction: theta_{t|t-1} = theta_{t-1}
         theta_prior = self.theta.copy()
         # Covariance prediction: P_{t|t-1} = P_{t-1} + Q
@@ -188,9 +191,9 @@ def estimate_kalman_spread_series(
         spreads[t] = e
         zscores[t] = z
 
-    # Rolling standard deviation of spread for robust visualization
+    # Strictly causal rolling standard deviation of spread (no backward bfill lookahead)
     spread_series = pd.Series(spreads, index=idx[:n])
-    rolling_std = spread_series.rolling(window=20, min_periods=5).std().bfill().fillna(1.0)
+    rolling_std = spread_series.rolling(window=20, min_periods=2).std().ffill().fillna(1.0)
 
     return pd.DataFrame({
         "alpha": alphas,
@@ -265,6 +268,9 @@ def evaluate_kalman_pairs_profile(
         on="session_date",
         how="inner",
     ).sort_values("session_date").reset_index(drop=True)
+    merged["y_price"] = pd.to_numeric(merged["y_price"], errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    merged["x_price"] = pd.to_numeric(merged["x_price"], errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    merged = merged.dropna(subset=["y_price", "x_price"]).reset_index(drop=True)
 
     n_sessions = len(merged)
     if n_sessions < 20:
@@ -285,11 +291,11 @@ def evaluate_kalman_pairs_profile(
             spread_history=[],
         )
 
-    # Static OLS benchmark: y = alpha + beta * x
+    # Static OLS benchmark: y = alpha + beta * x (consistent ddof=1 for cov and var)
     x_arr = merged["x_price"].values.astype(float)
     y_arr = merged["y_price"].values.astype(float)
-    cov_xy = np.cov(x_arr, y_arr)[0, 1]
-    var_x = np.var(x_arr)
+    cov_xy = float(np.cov(x_arr, y_arr, ddof=1)[0, 1])
+    var_x = float(np.var(x_arr, ddof=1))
     ols_beta = float(cov_xy / var_x) if var_x > 1e-12 else 1.0
 
     # Run Online Kalman Filter
