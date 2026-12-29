@@ -11,7 +11,8 @@ Implements benchmark extreme-value, jump-adjusted, and drift-independent volatil
 
 from dataclasses import asdict, dataclass
 import math
-from typing import Any, Dict, List, Optional
+from numbers import Integral
+from typing import Any, Dict
 import numpy as np
 import pandas as pd
 
@@ -37,24 +38,43 @@ class VolatilityDiagnosticsReceipt:
         return asdict(self)
 
 
+def _validate_vol_params(window: int, trading_periods: int) -> tuple[int, int]:
+    """Validate rolling window and annualization factor."""
+    if isinstance(window, bool) or not isinstance(window, Integral) or int(window) < 2:
+        raise ValueError(f"window must be an integer >= 2, got {window}")
+    if (
+        isinstance(trading_periods, bool)
+        or not isinstance(trading_periods, Integral)
+        or int(trading_periods) < 1
+    ):
+        raise ValueError(f"trading_periods must be an integer >= 1, got {trading_periods}")
+    return int(window), int(trading_periods)
+
+
 def _prepare_ohlc_frame(df: pd.DataFrame) -> pd.DataFrame:
-    """Standardize column names and validate OHLC structure."""
+    """Standardize column names, sort chronologically if session_date present, and validate OHLC structure."""
     if df.empty:
         return pd.DataFrame(columns=["open", "high", "low", "close"])
 
     data = df.copy()
     col_map = {str(c).lower(): c for c in data.columns}
-    required = ["open", "high", "low", "close"]
+    if "session_date" in col_map:
+        data = data.sort_values(col_map["session_date"], ascending=True)
 
+    required = ["open", "high", "low", "close"]
     for req in required:
         if req not in col_map:
             raise ValueError(f"Missing required price column '{req}' in dataframe")
 
     standardized = pd.DataFrame(index=data.index)
     for req in required:
-        standardized[req] = pd.to_numeric(data[col_map[req]], errors="coerce")
+        standardized[req] = (
+            pd.to_numeric(data[col_map[req]], errors="coerce")
+            .astype(float)
+            .replace([np.inf, -np.inf], np.nan)
+        )
 
-    # Drop any non-positive or NaN values to prevent logarithm domain errors
+    # Drop any non-positive, non-finite, or NaN values to prevent logarithm domain errors
     standardized = standardized.dropna()
     standardized = standardized[
         (standardized["open"] > 0)
@@ -82,6 +102,7 @@ def compute_close_to_close_volatility(
     Returns:
         pd.Series of annualized close-to-close volatility.
     """
+    window, trading_periods = _validate_vol_params(window, trading_periods)
     clean_df = _prepare_ohlc_frame(df)
     if len(clean_df) < 2:
         return pd.Series(dtype=float, index=df.index)
@@ -113,6 +134,7 @@ def compute_parkinson_volatility(
     Returns:
         pd.Series of annualized Parkinson volatility.
     """
+    window, trading_periods = _validate_vol_params(window, trading_periods)
     clean_df = _prepare_ohlc_frame(df)
     if len(clean_df) < 2:
         return pd.Series(dtype=float, index=df.index)
@@ -148,6 +170,7 @@ def compute_garman_klass_volatility(
     Returns:
         pd.Series of annualized Garman-Klass volatility.
     """
+    window, trading_periods = _validate_vol_params(window, trading_periods)
     clean_df = _prepare_ohlc_frame(df)
     if len(clean_df) < 2:
         return pd.Series(dtype=float, index=df.index)
@@ -186,6 +209,7 @@ def compute_rogers_satchell_volatility(
     Returns:
         pd.Series of annualized Rogers-Satchell volatility.
     """
+    window, trading_periods = _validate_vol_params(window, trading_periods)
     clean_df = _prepare_ohlc_frame(df)
     if len(clean_df) < 2:
         return pd.Series(dtype=float, index=df.index)
@@ -230,6 +254,7 @@ def compute_yang_zhang_volatility(
     Returns:
         pd.Series of annualized Yang-Zhang volatility.
     """
+    window, trading_periods = _validate_vol_params(window, trading_periods)
     clean_df = _prepare_ohlc_frame(df)
     if len(clean_df) < 3:
         return pd.Series(dtype=float, index=df.index)
@@ -286,6 +311,9 @@ def compute_ewma_volatility(
     Returns:
         pd.Series of annualized EWMA volatility.
     """
+    if isinstance(lambda_param, bool) or not math.isfinite(lambda_param) or not (0.0 < lambda_param < 1.0):
+        raise ValueError(f"lambda_param must be strictly between 0 and 1, got {lambda_param}")
+    _, trading_periods = _validate_vol_params(2, trading_periods)
     clean_df = _prepare_ohlc_frame(df)
     if len(clean_df) < 2:
         return pd.Series(dtype=float, index=df.index)
@@ -316,6 +344,7 @@ def evaluate_volatility_profile(
     Returns:
         VolatilityDiagnosticsReceipt populated with latest values and diagnostics.
     """
+    window, trading_periods = _validate_vol_params(window, trading_periods)
     clean_df = _prepare_ohlc_frame(df)
     n_sessions = len(clean_df)
 
