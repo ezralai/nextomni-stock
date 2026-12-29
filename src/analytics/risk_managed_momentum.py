@@ -12,10 +12,10 @@ Implements seminal quantitative risk-managed momentum frameworks:
 """
 
 from dataclasses import asdict, dataclass
-import hashlib
 import hmac
 import math
-from typing import Any, Dict, List, Optional, Tuple, Union
+from numbers import Integral
+from typing import Any, Dict, List, Tuple, Union
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -100,6 +100,16 @@ def calculate_risk_managed_momentum(
     Returns:
         Tuple of (raw_momentum_returns, rmm_returns, leverage_weights).
     """
+    if isinstance(lookback_mom, bool) or not isinstance(lookback_mom, Integral) or int(lookback_mom) < 1:
+        raise ValueError(f"lookback_mom must be an integer >= 1, got {lookback_mom}")
+    if isinstance(lookback_vol, bool) or not isinstance(lookback_vol, Integral) or int(lookback_vol) < 2:
+        raise ValueError(f"lookback_vol must be an integer >= 2, got {lookback_vol}")
+    if isinstance(target_vol, bool) or not math.isfinite(target_vol) or target_vol <= 0:
+        raise ValueError(f"target_vol must be a finite positive number, got {target_vol}")
+    if isinstance(max_leverage, bool) or not math.isfinite(max_leverage) or max_leverage <= 0:
+        raise ValueError(f"max_leverage must be a finite positive number, got {max_leverage}")
+    lookback_mom, lookback_vol = int(lookback_mom), int(lookback_vol)
+
     arr = np.asarray(returns, dtype=float)
     clean = np.where(np.isfinite(arr), arr, 0.0)
     n = len(clean)
@@ -211,6 +221,10 @@ def evaluate_momentum_risk_profile(
         RiskManagedMomentumReceipt containing performance metrics and HMAC digest.
     """
     clean_ticker = validate_ticker(ticker)
+    if isinstance(target_vol, bool) or not math.isfinite(target_vol) or target_vol <= 0:
+        raise ValueError(f"target_vol must be a finite positive number, got {target_vol}")
+    if isinstance(max_leverage, bool) or not math.isfinite(max_leverage) or max_leverage <= 0:
+        raise ValueError(f"max_leverage must be a finite positive number, got {max_leverage}")
 
     if df.empty or len(df) < 45:
         return RiskManagedMomentumReceipt(
@@ -234,12 +248,21 @@ def evaluate_momentum_risk_profile(
             summary=f"Insufficient observation history ({len(df)} sessions) for risk-managed momentum analysis.",
         )
 
-    clean_df = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
+    clean_df = df.copy()
+    if "session_date" in clean_df.columns:
+        clean_df = clean_df.sort_values("session_date", ascending=True)
+    clean_df = clean_df.reset_index(drop=True)
+
     p_col = price_col if price_col in clean_df.columns else "close"
     if p_col not in clean_df.columns:
-        p_col = clean_df.columns[1]
+        p_col = clean_df.columns[1] if len(clean_df.columns) > 1 else clean_df.columns[0]
 
-    prices = pd.to_numeric(clean_df[p_col], errors="coerce").dropna().values
+    raw_prices = (
+        pd.to_numeric(clean_df[p_col], errors="coerce")
+        .astype(float)
+        .replace([np.inf, -np.inf], np.nan)
+    )
+    prices = raw_prices[raw_prices > 0].dropna().values
     if len(prices) < 45:
         return RiskManagedMomentumReceipt(
             ticker=clean_ticker,
@@ -282,14 +305,15 @@ def evaluate_momentum_risk_profile(
         ann_vol = float(np.std(r_arr, ddof=1) * math.sqrt(252.0) * 100.0)
         sharpe = round(float((ann_ret / 100.0 - 0.04) / max(ann_vol / 100.0, 1e-4)), 3)
 
-        # Max Drawdown
-        cum = np.cumprod(1.0 + r_arr)
-        peak = np.maximum.accumulate(cum)
+        # Max Drawdown (clamped equity floor against bankruptcy under leverage)
+        cum = np.cumprod(np.maximum(0.0, 1.0 + r_arr))
+        peak = np.maximum(np.maximum.accumulate(cum), 1e-12)
         dd = (peak - cum) / peak
         max_dd = float(np.max(dd) * 100.0) if len(dd) > 0 else 0.0
 
-        # Skewness
-        skew = float(stats.skew(r_arr)) if len(r_arr) > 2 else 0.0
+        # Skewness (guard constant-return NaN)
+        raw_skew = float(stats.skew(r_arr)) if len(r_arr) > 2 else 0.0
+        skew = raw_skew if math.isfinite(raw_skew) else 0.0
         return round(ann_ret, 2), round(ann_vol, 2), sharpe, round(max_dd, 2), round(skew, 3)
 
     raw_ret, raw_vol, raw_sr, raw_mdd, raw_skew = _calc_strategy_metrics(raw_rets)
