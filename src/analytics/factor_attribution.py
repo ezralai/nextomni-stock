@@ -14,11 +14,10 @@ Implements institutional factor risk decomposition and style attribution:
 """
 
 from dataclasses import asdict, dataclass
-import hashlib
 import hmac
-import math
+from numbers import Integral
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Union
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -104,10 +103,23 @@ def construct_style_factor_returns(
     Returns:
         pd.DataFrame with columns ['MKT', 'MOM', 'VOL', 'REV'] indexed by session dates.
     """
+    if isinstance(window_mom, bool) or not isinstance(window_mom, Integral) or int(window_mom) < 1:
+        raise ValueError(f"window_mom must be an integer >= 1, got {window_mom}")
+    if isinstance(window_vol, bool) or not isinstance(window_vol, Integral) or int(window_vol) < 2:
+        raise ValueError(f"window_vol must be an integer >= 2, got {window_vol}")
+    if isinstance(window_rev, bool) or not isinstance(window_rev, Integral) or int(window_rev) < 1:
+        raise ValueError(f"window_rev must be an integer >= 1, got {window_rev}")
+    window_mom, window_vol, window_rev = int(window_mom), int(window_vol), int(window_rev)
+
     if returns_df.empty or len(returns_df.columns) < 2:
         return pd.DataFrame(columns=["MKT", "MOM", "VOL", "REV"])
 
-    clean_returns = returns_df.copy().dropna(how="all")
+    clean_returns = (
+        returns_df.apply(pd.to_numeric, errors="coerce")
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna(how="all")
+        .sort_index()
+    )
     n_sessions, n_assets = clean_returns.shape
     min_warmup = max(window_mom, window_vol, window_rev) + 1
 
@@ -192,13 +204,24 @@ def estimate_factor_betas(
         Dictionary containing beta loadings, t-statistics, p-values, R-squared,
         and Euler exact variance decomposition into factor vs specific risk.
     """
+    if max_lags is not None and (
+        isinstance(max_lags, bool) or not isinstance(max_lags, Integral) or int(max_lags) < 0
+    ):
+        raise ValueError(f"max_lags must be an integer >= 0 or None, got {max_lags}")
+
     if isinstance(asset_returns, np.ndarray):
         y_series = pd.Series(asset_returns)
     else:
         y_series = asset_returns.copy()
 
-    # Align indexes
-    combined = pd.concat([y_series.rename("Y"), factor_returns], axis=1, join="inner").dropna()
+    # Align indexes chronologically and sanitize +/-inf for Newey-West HAC autocorrelation lags
+    combined = (
+        pd.concat([y_series.rename("Y"), factor_returns], axis=1, join="inner")
+        .apply(pd.to_numeric, errors="coerce")
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna()
+        .sort_index()
+    )
     t_obs = len(combined)
     factors = [col for col in combined.columns if col != "Y"]
     k_factors = len(factors)
@@ -436,9 +459,15 @@ def evaluate_factor_attribution(
     clean_ticker = validate_ticker(ticker)
     clean_exchange = validate_exchange(exchange)
 
-    # Retrieve all tickers for the exchange
+    # Retrieve all tickers for the exchange (supports both DataFrame from SQLite and list[dict] mocks)
     stocks = get_all_stocks(db_path=db_path)
-    exch_stocks = [s["ticker"] for s in stocks if s["exchange"] == clean_exchange]
+    if isinstance(stocks, pd.DataFrame):
+        if not stocks.empty and "exchange" in stocks.columns and "ticker" in stocks.columns:
+            exch_stocks = stocks.loc[stocks["exchange"] == clean_exchange, "ticker"].astype(str).tolist()
+        else:
+            exch_stocks = []
+    else:
+        exch_stocks = [s["ticker"] for s in stocks if s["exchange"] == clean_exchange]
 
     if clean_ticker not in exch_stocks:
         exch_stocks.append(clean_ticker)

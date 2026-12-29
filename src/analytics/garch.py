@@ -12,12 +12,12 @@ References:
     Journal of Econometrics, 31(3), 307-327.
 """
 
-import hashlib
 import hmac
 import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union
+from numbers import Integral
+from typing import Any, Dict, List, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -96,7 +96,7 @@ def fit_gjr_garch(
     sample_var = max(1e-8, sample_var)
 
     # De-mean residuals
-    mu = float(np.mean(r))
+    mu = float(np.mean(r)) if n > 0 else 0.0
     eps = r - mu
 
     # Variance targeting initial parameter guesses
@@ -182,7 +182,7 @@ def fit_gjr_garch(
 
 def forecast_garch_term_structure(
     fit_res: Dict[str, Any],
-    horizons: List[int] = [1, 5, 21],
+    horizons: Optional[List[int]] = None,
 ) -> Dict[str, float]:
     """Forecast forward cumulative annualized conditional volatility across multi-step horizons.
 
@@ -197,6 +197,15 @@ def forecast_garch_term_structure(
     Returns:
         Dictionary mapping horizon keys to annualized volatility percentages.
     """
+    horizon_list = [1, 5, 21] if horizons is None else list(horizons)
+    if not horizon_list:
+        raise ValueError("horizons must be a non-empty list of positive integers.")
+    clean_horizons: List[int] = []
+    for h in horizon_list:
+        if isinstance(h, bool) or not isinstance(h, Integral) or int(h) < 1:
+            raise ValueError(f"Each horizon must be an integer >= 1, got {h}")
+        clean_horizons.append(int(h))
+
     omega = fit_res["omega"]
     alpha = fit_res["alpha"]
     gamma = fit_res["gamma"]
@@ -211,7 +220,7 @@ def forecast_garch_term_structure(
     sigma_1_sq = float(omega + (alpha + gamma * i_final) * (final_eps ** 2) + beta * final_sigma2)
     sigma_1_sq = max(1e-8, sigma_1_sq)
 
-    max_h = max(horizons)
+    max_h = max(clean_horizons)
     step_variances = np.empty(max_h, dtype=float)
     step_variances[0] = sigma_1_sq
 
@@ -221,7 +230,7 @@ def forecast_garch_term_structure(
         step_variances[k - 1] = float(bar_sigma2 + decay * (sigma_1_sq - bar_sigma2))
 
     term_forecasts: Dict[str, float] = {}
-    for h in horizons:
+    for h in clean_horizons:
         # Cumulative average variance over horizon h
         avg_var = float(np.mean(step_variances[:h]))
         # Annualized volatility %: sqrt(avg_var * 252) * 100
@@ -247,10 +256,9 @@ def evaluate_garch_profile(
     Returns:
         Cryptographically signed GARCHReceipt.
     """
-    if isinstance(prices, pd.Series):
-        s = prices.dropna().astype(float)
-    else:
-        s = pd.Series(prices).dropna().astype(float)
+    raw_s = prices if isinstance(prices, pd.Series) else pd.Series(prices)
+    s = pd.to_numeric(raw_s, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    s = s[s > 0].dropna()
 
     n_sessions = len(s)
     if n_sessions < 40:
@@ -271,7 +279,7 @@ def evaluate_garch_profile(
         )
 
     # Fractional returns for volatility modeling
-    returns = s.pct_change().dropna().values
+    returns = s.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna().values
 
     fit_res = fit_gjr_garch(returns=returns, asymmetric=asymmetric)
     term_forecasts = forecast_garch_term_structure(fit_res, horizons=[1, 5, 21])
