@@ -14,18 +14,15 @@ References:
     Journal of Performance Measurement, 5(3), 63-71.
 """
 
-import hashlib
 import hmac
 import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List
 
 import numpy as np
 import pandas as pd
 
-from src.data.db import get_observations
 from src.security.validators import assert_finite_number, validate_ticker
 from src.security.audit import compute_receipt_hmac
 
@@ -125,13 +122,17 @@ def compute_drawdown_metrics(
     Returns:
         Dictionary of calculated drawdown indicators.
     """
+    assert_finite_number(annualized_return, "annualized_return")
+    assert_finite_number(risk_free_rate, "risk_free_rate")
+
     clean_eq = np.asarray(equity_curve, dtype=float)
     clean_eq = clean_eq[np.isfinite(clean_eq)]
     n = len(clean_eq)
     if n < 5:
         raise ValueError("Insufficient equity observations (minimum 5 required).")
 
-    # High Water Mark and Drawdowns
+    # High Water Mark and Drawdowns (guard negative equity values)
+    clean_eq = np.maximum(clean_eq, 0.0)
     hwm = np.maximum.accumulate(clean_eq)
     dd_fraction = (hwm - clean_eq) / np.maximum(hwm, 1e-8)
     dd_fraction = np.maximum(dd_fraction, 0.0)
@@ -220,17 +221,22 @@ def evaluate_drawdown_profile(
     valid_ticker = validate_ticker(ticker.strip().upper())
     assert_finite_number(risk_free_rate, "risk_free_rate")
 
-    clean_p = prices.dropna().astype(float)
+    clean_p = (
+        pd.to_numeric(prices, errors="coerce")
+        .astype(float)
+        .replace([np.inf, -np.inf], np.nan)
+    )
+    clean_p = clean_p[clean_p > 0].dropna()
     if len(clean_p) < 15:
         raise ValueError(f"Insufficient price history for {valid_ticker} (minimum 15 required).")
 
     # Annualized return
-    ret_series = clean_p.pct_change().dropna()
+    ret_series = clean_p.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
     mean_daily = float(ret_series.mean())
     ann_ret = mean_daily * 252.0
 
-    # Cumulative wealth equity curve starting at 1.0
-    equity = np.cumprod(1.0 + ret_series.values)
+    # Cumulative wealth equity curve starting at 1.0 (clamped at 0.0 floor)
+    equity = np.cumprod(np.maximum(0.0, 1.0 + ret_series.values))
     equity = np.insert(equity, 0, 1.0)
 
     metrics = compute_drawdown_metrics(

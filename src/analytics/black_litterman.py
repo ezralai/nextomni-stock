@@ -16,11 +16,11 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+from numbers import Integral
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -28,7 +28,6 @@ from scipy.optimize import minimize
 
 from src.analytics.portfolio import build_aligned_returns_matrix
 from src.analytics.rmt_denoiser import denoise_covariance_matrix
-import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
 from src.security.audit import compute_receipt_hmac
 
@@ -294,12 +293,19 @@ def evaluate_black_litterman_portfolio(
         raise ValueError("Universe must contain at least 2 distinct assets for portfolio optimization")
     assert_finite_number(tau, "tau")
     assert_finite_number(risk_aversion_delta, "risk_aversion_delta")
-    assert_finite_number(lookback_window, "lookback_window")
+    assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
+    if tau <= 0.0:
+        raise ValueError(f"tau must be strictly positive, got {tau}")
+    if risk_aversion_delta <= 0.0:
+        raise ValueError(f"risk_aversion_delta must be strictly positive, got {risk_aversion_delta}")
+    if isinstance(lookback_window, bool) or not isinstance(lookback_window, Integral) or int(lookback_window) < 20:
+        raise ValueError(f"lookback_window must be an integer >= 20, got {lookback_window}")
+    lookback_window = int(lookback_window)
 
-    # Build aligned historical return matrix
+    # Build aligned historical return matrix using canonical min_sessions parameter
     df_returns = build_aligned_returns_matrix(
         clean_universe,
-        lookback_window=lookback_window,
+        min_sessions=20,
         db_path=db_path,
     )
     if df_returns.empty or len(df_returns) < 20:
@@ -307,16 +313,17 @@ def evaluate_black_litterman_portfolio(
             f"Insufficient aligned price history for universe {clean_universe}. Ensure tickers are synchronized."
         )
 
+    df_returns = df_returns.tail(lookback_window)
     ret_matrix = df_returns[clean_universe].values
     m_sessions, n_assets = ret_matrix.shape
 
     # Annualized sample covariance matrix
     sample_cov = np.cov(ret_matrix, rowvar=False) * 252.0
 
-    # Optional Marchenko-Pastur RMT covariance denoising
+    # Optional Marchenko-Pastur RMT covariance denoising (unpack 6-tuple with canonical sample_sessions kwarg)
     if denoise_cov and m_sessions > n_assets:
         try:
-            denoised_cov, _ = denoise_covariance_matrix(sample_cov, q_ratio=float(m_sessions) / float(n_assets))
+            denoised_cov = denoise_covariance_matrix(sample_cov, sample_sessions=m_sessions)[0]
             cov_mat = denoised_cov
             is_denoised = True
         except Exception:
@@ -326,12 +333,13 @@ def evaluate_black_litterman_portfolio(
         cov_mat = sample_cov
         is_denoised = False
 
-    # Baseline market weights (equal-weighted default if not specified)
+    # Baseline market weights (equal-weighted default if not specified or non-positive sum)
     if market_weights:
-        w_mkt_arr = np.array([float(market_weights.get(t, 1.0 / n_assets)) for t in clean_universe])
+        w_mkt_arr = np.array([max(0.0, float(market_weights.get(t, 1.0 / n_assets))) for t in clean_universe])
     else:
         w_mkt_arr = np.ones(n_assets) / float(n_assets)
-    w_mkt_arr = w_mkt_arr / float(np.sum(w_mkt_arr))
+    w_sum = float(np.sum(w_mkt_arr))
+    w_mkt_arr = (w_mkt_arr / w_sum) if w_sum > 1e-12 else (np.ones(n_assets) / float(n_assets))
 
     # 1. Reverse-engineer CAPM Equilibrium Implied Prior Returns: Pi
     pi = compute_implied_equilibrium_returns(cov_mat, w_mkt_arr, risk_aversion_delta=risk_aversion_delta)
