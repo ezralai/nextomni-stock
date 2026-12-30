@@ -15,9 +15,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -78,6 +78,41 @@ class PastorStambaughReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
+def _validate_int(value: Any, name: str, min_value: int = 1) -> int:
+    _validate_real(value, name)
+    if not isinstance(value, numbers.Integral) or isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {value!r}")
+    int_val = int(value)
+    if int_val < min_value:
+        raise ValueError(f"{name} must be at least {min_value}, got {int_val}")
+    return int_val
+
+
+def _align_clean_price_volume(
+    prices: Union[pd.Series, np.ndarray, List[float]],
+    volumes: Union[pd.Series, np.ndarray, List[float]],
+) -> Tuple[np.ndarray, np.ndarray]:
+    s_p = prices.copy() if isinstance(prices, pd.Series) else pd.Series(prices)
+    s_v = volumes.copy() if isinstance(volumes, pd.Series) else pd.Series(volumes)
+    if isinstance(s_p.index, pd.DatetimeIndex) and not s_p.index.is_monotonic_increasing:
+        s_p = s_p.sort_index()
+    if isinstance(s_v.index, pd.DatetimeIndex) and not s_v.index.is_monotonic_increasing:
+        s_v = s_v.sort_index()
+    p_raw = pd.to_numeric(s_p, errors="coerce").to_numpy(dtype=float)
+    v_raw = pd.to_numeric(s_v, errors="coerce").to_numpy(dtype=float)
+    min_len = min(len(p_raw), len(v_raw))
+    p_raw = p_raw[-min_len:]
+    v_raw = v_raw[-min_len:]
+    valid = np.isfinite(p_raw) & (p_raw > 0.0) & np.isfinite(v_raw) & (v_raw >= 0.0)
+    return p_raw[valid], v_raw[valid]
+
+
 def compute_stock_liquidity_gamma(
     returns: np.ndarray,
     market_returns: np.ndarray,
@@ -103,6 +138,26 @@ def compute_stock_liquidity_gamma(
     Returns:
         Estimated price impact parameter gamma (scaled by 10^6 for readability).
     """
+    r_arr = np.asarray(returns, dtype=float)
+    rm_arr = np.asarray(market_returns, dtype=float)
+    v_arr = np.asarray(volumes, dtype=float)
+    p_arr = np.asarray(prices, dtype=float)
+    if not (len(r_arr) == len(rm_arr) == len(v_arr) == len(p_arr)):
+        raise ValueError("returns, market_returns, volumes, and prices must have identical lengths")
+
+    valid = (
+        np.isfinite(r_arr)
+        & np.isfinite(rm_arr)
+        & np.isfinite(v_arr)
+        & (v_arr >= 0.0)
+        & np.isfinite(p_arr)
+        & (p_arr > 0.0)
+    )
+    returns = r_arr[valid]
+    market_returns = rm_arr[valid]
+    volumes = v_arr[valid]
+    prices = p_arr[valid]
+
     n = len(returns)
     if n < 10:
         return 0.0
@@ -147,7 +202,10 @@ def extract_liquidity_innovations(
         Standardized innovation series u_t^* (mean 0, unit variance).
     """
     L = np.asarray(liquidity_series, dtype=float)
+    L = L[np.isfinite(L)]
     n = len(L)
+    if n == 0:
+        raise ValueError("liquidity_series must contain at least one finite observation")
     if n < 12:
         # Fallback to simple differencing
         diff = np.diff(L, prepend=L[0])
@@ -192,11 +250,25 @@ def compute_liquidity_beta(
         Tuple of:
             (alpha_ann_pct, beta_M, beta_L, t_stat_beta_L, is_sig, p_val_beta_L, r_squared).
     """
-    n = len(asset_returns)
-    rf_daily = risk_free_rate_ann / 252.0
-    y = asset_returns - rf_daily
-    mkt_excess = market_returns - rf_daily
-    u_norm = liquidity_innovations
+    rf_ann = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
+    ra = np.asarray(asset_returns, dtype=float)
+    rm = np.asarray(market_returns, dtype=float)
+    u = np.asarray(liquidity_innovations, dtype=float)
+    if not (len(ra) == len(rm) == len(u)):
+        raise ValueError("asset_returns, market_returns, and liquidity_innovations must have identical lengths")
+
+    valid = np.isfinite(ra) & np.isfinite(rm) & np.isfinite(u)
+    ra = ra[valid]
+    rm = rm[valid]
+    u = u[valid]
+    n = len(ra)
+    if n < 4:
+        raise ValueError(f"Insufficient finite observations ({n}) for liquidity beta regression; need at least 4")
+
+    rf_daily = rf_ann / 252.0
+    y = ra - rf_daily
+    mkt_excess = rm - rf_daily
+    u_norm = u
 
     X = np.column_stack([np.ones(n), mkt_excess, u_norm])
     k_params = 3
@@ -247,11 +319,12 @@ def classify_pastor_stambaugh_regime(
     Returns:
         Tuple of (liquidity_risk_regime, expected_liquidity_premium_pct).
     """
-    expected_premium = float(round(liquidity_beta * 7.50, 2))
+    beta_val = _validate_real(liquidity_beta, "liquidity_beta")
+    expected_premium = float(round(beta_val * 7.50, 2))
 
-    if liquidity_beta > 0.50:
+    if beta_val > 0.50:
         regime = "HIGH_LIQUIDITY_BETA_PREMIUM"
-    elif liquidity_beta < -0.20:
+    elif beta_val < -0.20:
         regime = "LIQUIDITY_HEDGE_DEFENSIVE"
     else:
         regime = "NEUTRAL_LIQUIDITY_PROFILE"
@@ -288,38 +361,35 @@ def evaluate_pastor_stambaugh_profile(
     """
     clean_ticker = validate_ticker(ticker)
     clean_bench = validate_ticker(benchmark_ticker)
-    assert_finite_number(lookback_window, "lookback_window")
-    assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
+    lookback_int = _validate_int(lookback_window, "lookback_window", min_value=15)
+    rf_ann = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
 
-    s_p = pd.Series(asset_prices, dtype=float).dropna()
-    s_v = pd.Series(asset_volumes, dtype=float).dropna()
-    min_len = min(len(s_p), len(s_v))
+    p_asset_clean, v_asset_clean = _align_clean_price_volume(asset_prices, asset_volumes)
+    min_len = len(p_asset_clean)
     if min_len < 20:
         raise ValueError(f"Insufficient asset price/volume history ({min_len}), need at least 20 sessions")
-    s_p = s_p.iloc[-min_len:]
-    s_v = s_v.iloc[-min_len:]
 
     # Load benchmark data if not provided
     if benchmark_prices is None or benchmark_volumes is None:
         df_bench = db.get_observations(clean_bench, db_path=db_path)
         if df_bench.empty or len(df_bench) < 20:
             raise ValueError(f"Insufficient benchmark observations for {clean_bench}. Synchronize {clean_bench} first.")
+        if "session_date" in df_bench.columns:
+            df_bench = df_bench.sort_values("session_date").drop_duplicates(subset=["session_date"])
         p_col = "adj_close" if "adj_close" in df_bench.columns else "close"
-        b_p = df_bench[p_col].dropna().astype(float)
-        b_v = df_bench["volume"].dropna().astype(float)
+        p_mkt_clean, v_mkt_clean = _align_clean_price_volume(df_bench[p_col], df_bench["volume"])
     else:
-        b_p = pd.Series(benchmark_prices, dtype=float).dropna()
-        b_v = pd.Series(benchmark_volumes, dtype=float).dropna()
+        p_mkt_clean, v_mkt_clean = _align_clean_price_volume(benchmark_prices, benchmark_volumes)
 
-    aligned_len = min(len(s_p), len(b_p), len(b_v))
+    aligned_len = min(len(p_asset_clean), len(p_mkt_clean))
     if aligned_len < 20:
         raise ValueError(f"Insufficient aligned observations ({aligned_len}) between {clean_ticker} and {clean_bench}")
 
     # Align series
-    p_asset = s_p.values[-aligned_len:]
-    v_asset = s_v.values[-aligned_len:]
-    p_mkt = b_p.values[-aligned_len:]
-    v_mkt = b_v.values[-aligned_len:]
+    p_asset = p_asset_clean[-aligned_len:]
+    v_asset = v_asset_clean[-aligned_len:]
+    p_mkt = p_mkt_clean[-aligned_len:]
+    v_mkt = v_mkt_clean[-aligned_len:]
 
     r_asset = np.diff(p_asset) / p_asset[:-1]
     r_mkt = np.diff(p_mkt) / p_mkt[:-1]
@@ -329,7 +399,7 @@ def evaluate_pastor_stambaugh_profile(
     p_mkt_sl = p_mkt[1:]
 
     total_sessions = len(r_asset)
-    window = min(lookback_window, total_sessions)
+    window = min(lookback_int, total_sessions)
 
     # Slice lookback window
     r_a_win = r_asset[-window:]
@@ -363,7 +433,7 @@ def evaluate_pastor_stambaugh_profile(
         asset_returns=r_a_win,
         market_returns=r_m_win,
         liquidity_innovations=u_innovations,
-        risk_free_rate_ann=risk_free_rate_ann,
+        risk_free_rate_ann=rf_ann,
     )
 
     # 5. Classify regime & expected liquidity premium

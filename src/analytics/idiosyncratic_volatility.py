@@ -19,9 +19,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -85,6 +85,31 @@ class IdiosyncraticVolatilityReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
+def _validate_int(value: Any, name: str, min_value: int = 1) -> int:
+    _validate_real(value, name)
+    if not isinstance(value, numbers.Integral) or isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {value!r}")
+    int_val = int(value)
+    if int_val < min_value:
+        raise ValueError(f"{name} must be at least {min_value}, got {int_val}")
+    return int_val
+
+
+def _clean_positive_prices(prices: Union[pd.Series, np.ndarray, List[float]]) -> pd.Series:
+    s = prices.copy() if isinstance(prices, pd.Series) else pd.Series(prices)
+    s = pd.to_numeric(s, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    s = s[s > 0.0]
+    if isinstance(s.index, pd.DatetimeIndex) and not s.index.is_monotonic_increasing:
+        s = s.sort_index()
+    return s.astype(float)
+
+
 def compute_idiosyncratic_higher_moments(
     residuals: np.ndarray,
     degrees_of_freedom: int,
@@ -98,9 +123,11 @@ def compute_idiosyncratic_higher_moments(
     Returns:
         Tuple of (ivol_ann_pct, downside_ivol_ann_pct, downside_ratio, iskew, ikurt).
     """
+    dof = _validate_int(degrees_of_freedom, "degrees_of_freedom", min_value=1)
     eps = np.asarray(residuals, dtype=float)
-    n = len(eps)
-    dof = max(1, degrees_of_freedom)
+    eps = eps[np.isfinite(eps)]
+    if len(eps) == 0:
+        raise ValueError("residuals must contain at least one finite observation")
 
     # 1. Annualized Idiosyncratic Volatility (Ang et al., 2006)
     ss_resid = float(np.sum(eps**2))
@@ -151,24 +178,48 @@ def extract_factor_residuals(
     Returns:
         Tuple of (residuals, alpha_ann_pct, total_vol_ann_pct, r_squared, dof).
     """
+    rf_ann = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
     ri = np.asarray(asset_returns, dtype=float)
     rm = np.asarray(market_returns, dtype=float)
+    n_raw = len(ri)
+
+    if n_raw != len(rm):
+        raise ValueError(f"Length mismatch: asset ({n_raw}) vs market ({len(rm)})")
+
+    finite_mask = np.isfinite(ri) & np.isfinite(rm)
+    use_external_factors = (
+        factor_df is not None and not factor_df.empty and len(factor_df) == n_raw
+    )
+    if use_external_factors:
+        required_cols = {"SMB", "HML", "UMD"}
+        missing_cols = required_cols - set(factor_df.columns)
+        if missing_cols:
+            raise ValueError(f"factor_df missing required columns: {sorted(missing_cols)}")
+        smb_raw = pd.to_numeric(factor_df["SMB"], errors="coerce").to_numpy(dtype=float)
+        hml_raw = pd.to_numeric(factor_df["HML"], errors="coerce").to_numpy(dtype=float)
+        umd_raw = pd.to_numeric(factor_df["UMD"], errors="coerce").to_numpy(dtype=float)
+        finite_mask &= np.isfinite(smb_raw) & np.isfinite(hml_raw) & np.isfinite(umd_raw)
+
+    ri = ri[finite_mask]
+    rm = rm[finite_mask]
     n = len(ri)
 
-    if n != len(rm):
-        raise ValueError(f"Length mismatch: asset ({n}) vs market ({len(rm)})")
     if n < 15:
         raise ValueError(f"Insufficient observations ({n}), need at least 15 for IVOL estimation")
 
-    rf_daily = risk_free_rate_ann / 252.0
+    rf_daily = rf_ann / 252.0
     y = ri - rf_daily
     mkt_excess = rm - rf_daily
 
-    if factor_df is None or factor_df.empty or len(factor_df) != n:
+    if not use_external_factors:
         factors = construct_synthetic_factor_proxies(rm)
     else:
-        factors = factor_df.copy()
-        factors["MKT"] = mkt_excess
+        factors = pd.DataFrame({
+            "MKT": mkt_excess,
+            "SMB": smb_raw[finite_mask],
+            "HML": hml_raw[finite_mask],
+            "UMD": umd_raw[finite_mask],
+        })
 
     # Design matrix X: [Intercept, MKT, SMB, HML, UMD]
     x_intercept = np.ones(n)
@@ -212,19 +263,23 @@ def classify_ivol_regime_and_haircut(ivol_ann_pct: float) -> Tuple[str, float]:
     Returns:
         Tuple of (ivol_regime_label, expected_return_haircut_pct).
     """
-    if ivol_ann_pct < 18.0:
+    ivol_val = _validate_real(ivol_ann_pct, "ivol_ann_pct")
+    if ivol_val < 0.0:
+        raise ValueError(f"ivol_ann_pct must be non-negative, got {ivol_ann_pct}")
+
+    if ivol_val < 18.0:
         regime = "LOW_IVOL_ALPHA_PREMIUM"
         haircut = 0.0
-    elif ivol_ann_pct < 32.0:
+    elif ivol_val < 32.0:
         regime = "MODERATE_IVOL"
-        haircut = float(round((ivol_ann_pct - 18.0) * 0.10, 2))
-    elif ivol_ann_pct < 50.0:
+        haircut = float(round((ivol_val - 18.0) * 0.10, 2))
+    elif ivol_val < 50.0:
         regime = "ELEVATED_IVOL"
-        haircut = float(round(1.40 + (ivol_ann_pct - 32.0) * 0.25, 2))
+        haircut = float(round(1.40 + (ivol_val - 32.0) * 0.25, 2))
     else:
         regime = "HIGH_IVOL_ANOMALY_DRAG"
         # Severe penalty capped at 12% per annum
-        haircut = float(min(12.0, round(5.90 + (ivol_ann_pct - 50.0) * 0.35, 2)))
+        haircut = float(min(12.0, round(5.90 + (ivol_val - 50.0) * 0.35, 2)))
 
     return regime, haircut
 
@@ -254,13 +309,10 @@ def evaluate_idiosyncratic_volatility_profile(
     """
     clean_ticker = validate_ticker(ticker)
     clean_bench = validate_ticker(benchmark_ticker)
-    assert_finite_number(lookback_window, "lookback_window")
-    assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
+    lookback_int = _validate_int(lookback_window, "lookback_window", min_value=15)
+    rf_ann = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
 
-    if isinstance(asset_prices, pd.Series):
-        s_asset = asset_prices.dropna().astype(float)
-    else:
-        s_asset = pd.Series(asset_prices, dtype=float).dropna()
+    s_asset = _clean_positive_prices(asset_prices)
 
     if len(s_asset) < 16:
         raise ValueError(f"Insufficient asset price observations ({len(s_asset)}), need at least 16")
@@ -272,16 +324,16 @@ def evaluate_idiosyncratic_volatility_profile(
             raise ValueError(
                 f"Benchmark {clean_bench} has insufficient observations in database. Synchronize {clean_bench} first."
             )
+        if "session_date" in df_bench.columns:
+            df_bench = df_bench.sort_values("session_date").drop_duplicates(subset=["session_date"])
         col = "adj_close" if "adj_close" in df_bench.columns else "close"
-        s_bench = df_bench[col].dropna().astype(float)
-    elif isinstance(benchmark_prices, pd.Series):
-        s_bench = benchmark_prices.dropna().astype(float)
+        s_bench = _clean_positive_prices(df_bench[col])
     else:
-        s_bench = pd.Series(benchmark_prices, dtype=float).dropna()
+        s_bench = _clean_positive_prices(benchmark_prices)
 
     # Align dates / index safely
-    r_asset = s_asset.pct_change().dropna()
-    r_bench = s_bench.pct_change().dropna()
+    r_asset = s_asset.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+    r_bench = s_bench.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
 
     if isinstance(r_asset.index, pd.DatetimeIndex) and isinstance(r_bench.index, pd.DatetimeIndex):
         aligned = pd.concat([r_asset, r_bench], axis=1, join="inner").dropna()
@@ -297,7 +349,7 @@ def evaluate_idiosyncratic_volatility_profile(
         raise ValueError(f"Insufficient aligned return observations ({total_samples}), need at least 15")
 
     # Slice lookback window
-    window = min(lookback_window, total_samples)
+    window = min(lookback_int, total_samples)
     y_slice = y_ret[-window:]
     m_slice = m_ret[-window:]
 
@@ -305,7 +357,7 @@ def evaluate_idiosyncratic_volatility_profile(
     residuals, alpha_ann, total_vol_ann, r_sq, dof = extract_factor_residuals(
         asset_returns=y_slice,
         market_returns=m_slice,
-        risk_free_rate_ann=risk_free_rate_ann,
+        risk_free_rate_ann=rf_ann,
     )
 
     # Compute IVOL and higher moments
