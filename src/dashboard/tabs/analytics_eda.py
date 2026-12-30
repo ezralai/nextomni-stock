@@ -322,13 +322,10 @@ def render_analytics_eda_tab(
                             c_obs = df_obs.sort_values("session_date").drop_duplicates("session_date")
                             c_prt = df_partner.sort_values("session_date").drop_duplicates("session_date")
 
-                            ret_sel = c_obs[PRICE_COLUMN].astype(float).pct_change().dropna()
-                            ret_sel.index = c_obs["session_date"].iloc[1:]
-                            ret_prt = c_prt[PRICE_COLUMN].astype(float).pct_change().dropna()
-                            ret_prt.index = c_prt["session_date"].iloc[1:]
-
                             p_sel = c_obs.set_index("session_date")[PRICE_COLUMN].astype(float)
                             p_prt = c_prt.set_index("session_date")[PRICE_COLUMN].astype(float)
+                            ret_sel = p_sel.pct_change(fill_method=None).dropna()
+                            ret_prt = p_prt.pct_change(fill_method=None).dropna()
 
                             g_lead = evaluate_granger_causality(ret_prt, ret_sel, max_lag=max_lag_sel, source_ticker=partner_ticker, target_ticker=selected_ticker)
                             g_lag = evaluate_granger_causality(ret_sel, ret_prt, max_lag=max_lag_sel, source_ticker=selected_ticker, target_ticker=partner_ticker)

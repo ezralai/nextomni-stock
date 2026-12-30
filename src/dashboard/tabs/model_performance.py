@@ -172,7 +172,7 @@ def render_model_performance_tab(
         from src.evaluation.deflated_sharpe import evaluate_deflated_sharpe_profile
         if len(df_obs) >= 20:
             try:
-                p_ret = df_obs[p_dd_col].astype(float).pct_change().dropna()
+                p_ret = df_obs[p_dd_col].astype(float).pct_change(fill_method=None).dropna()
                 dsr_rec = evaluate_deflated_sharpe_profile(
                     ticker=selected_ticker,
                     returns=p_ret,
