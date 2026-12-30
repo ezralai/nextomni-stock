@@ -16,9 +16,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -27,9 +27,7 @@ import pandas as pd
 from scipy.special import gamma
 from scipy.stats import norm
 
-from src.config import PRICE_COLUMN
-from src.data.db import get_observations
-from src.security.validators import assert_finite_number, validate_ticker
+from src.security.validators import validate_ticker
 from src.security.audit import compute_receipt_hmac
 
 
@@ -102,6 +100,7 @@ def compute_realized_variance(returns: np.ndarray) -> float:
         RV = sum_{i=1}^M r_i^2
     """
     ret = np.asarray(returns, dtype=float)
+    ret = ret[np.isfinite(ret)]
     return float(np.sum(ret ** 2))
 
 
@@ -114,6 +113,7 @@ def compute_bipower_variation(returns: np.ndarray) -> float:
         BV = (pi / 2) * (M / (M - 1)) * sum_{i=2}^M |r_i| * |r_{i-1}|
     """
     ret = np.asarray(returns, dtype=float)
+    ret = ret[np.isfinite(ret)]
     m = len(ret)
     if m < 2:
         return 0.0
@@ -134,6 +134,7 @@ def compute_tripower_quarticity(returns: np.ndarray) -> float:
         TQ = M * mu_{4/3}^{-3} * (M / (M - 2)) * sum_{i=3}^M |r_i|^{4/3} * |r_{i-1}|^{4/3} * |r_{i-2}|^{4/3}
     """
     ret = np.asarray(returns, dtype=float)
+    ret = ret[np.isfinite(ret)]
     m = len(ret)
     if m < 3:
         return 0.0
@@ -161,7 +162,12 @@ def compute_bns_jump_test_statistic(
     Returns:
         Tuple of (z_statistic, p_value, has_significant_jump).
     """
-    if rv <= 1e-12 or bv <= 1e-12 or sample_size < 3:
+    if (
+        not (math.isfinite(rv) and math.isfinite(bv) and math.isfinite(tq))
+        or rv <= 1e-12
+        or bv <= 1e-12
+        or sample_size < 3
+    ):
         return 0.0, 1.0, False
 
     relative_diff = (rv - bv) / rv
@@ -196,14 +202,13 @@ def evaluate_jump_diffusion_profile(
         JumpDiffusionReceipt with continuous vs jump decomposition and test statistics.
     """
     clean_ticker = validate_ticker(ticker)
-    assert_finite_number(window, "window")
-    if window < 10:
-        raise ValueError(f"Observation window must be at least 10 sessions, got {window}")
+    if isinstance(window, bool) or not isinstance(window, Integral) or int(window) < 10:
+        raise ValueError(f"Observation window must be at least 10 sessions (integer), got {window}")
+    window = int(window)
 
-    if isinstance(prices, pd.Series):
-        s_prices = prices.dropna().astype(float)
-    else:
-        s_prices = pd.Series(prices).dropna().astype(float)
+    raw_s = prices if isinstance(prices, pd.Series) else pd.Series(prices)
+    s_prices = pd.to_numeric(raw_s, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    s_prices = s_prices[s_prices > 0].dropna()
 
     if len(s_prices) < window + 1:
         raise ValueError(

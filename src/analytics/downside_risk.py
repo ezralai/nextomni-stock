@@ -16,18 +16,17 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
 
-from src.config import PRICE_COLUMN
 from src.data.db import get_observations
-from src.security.validators import assert_finite_number, validate_ticker
+from src.security.validators import validate_ticker
 from src.security.audit import compute_receipt_hmac
 
 
@@ -96,6 +95,7 @@ def compute_realized_semivariance(
         Tuple of (realized_variance, upside_semivariance, downside_semivariance, downside_ratio_pct).
     """
     ret = np.asarray(returns, dtype=float)
+    ret = ret[np.isfinite(ret)]
     if len(ret) == 0:
         return 0.0, 0.0, 0.0, 50.0
 
@@ -134,6 +134,9 @@ def compute_downside_and_upside_beta(
 
     if len(ri) != len(rm):
         raise ValueError(f"Length mismatch: asset ({len(ri)}) vs market ({len(rm)})")
+    finite_mask = np.isfinite(ri) & np.isfinite(rm)
+    ri = ri[finite_mask]
+    rm = rm[finite_mask]
     if len(ri) < 10:
         raise ValueError(f"Insufficient observations ({len(ri)}), need at least 10")
 
@@ -195,12 +198,18 @@ def evaluate_downside_risk_profile(
     """
     clean_ticker = validate_ticker(ticker)
     clean_bench = validate_ticker(benchmark_ticker)
-    assert_finite_number(window, "window")
-    if window < 20:
-        raise ValueError(f"Lookback window must be at least 20 sessions, got {window}")
+    if isinstance(window, bool) or not isinstance(window, Integral) or int(window) < 20:
+        raise ValueError(f"Lookback window must be at least 20 sessions (integer), got {window}")
+    window = int(window)
 
-    # Compute asset returns
-    asset_ret = asset_prices.dropna().astype(float).pct_change().dropna()
+    # Compute asset returns (sanitize +/-inf and non-positive prices)
+    clean_asset_p = (
+        pd.to_numeric(asset_prices, errors="coerce")
+        .astype(float)
+        .replace([np.inf, -np.inf], np.nan)
+    )
+    clean_asset_p = clean_asset_p[clean_asset_p > 0].dropna()
+    asset_ret = clean_asset_p.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
     if len(asset_ret) < window:
         raise ValueError(
             f"Insufficient return history for {clean_ticker}: got {len(asset_ret)}, need at least {window}"
@@ -208,23 +217,33 @@ def evaluate_downside_risk_profile(
 
     # Resolve benchmark returns
     if benchmark_prices is not None and not benchmark_prices.empty:
-        bench_ret = benchmark_prices.dropna().astype(float).pct_change().dropna()
+        clean_bench_p = (
+            pd.to_numeric(benchmark_prices, errors="coerce")
+            .astype(float)
+            .replace([np.inf, -np.inf], np.nan)
+        )
+        clean_bench_p = clean_bench_p[clean_bench_p > 0].dropna()
+        bench_ret = clean_bench_p.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
     else:
         # Load benchmark observations from database
         df_bench = get_observations(clean_bench, db_path=db_path)
         if not df_bench.empty and len(df_bench) >= window:
             p_col = "adj_close" if "adj_close" in df_bench.columns else "close"
             clean_b_obs = df_bench.sort_values("session_date").drop_duplicates(subset=["session_date"])
-            b_prices = clean_b_obs[p_col].astype(float)
-            bench_ret = b_prices.pct_change().dropna()
-            bench_ret.index = clean_b_obs["session_date"].iloc[1:]
+            b_prices = (
+                pd.to_numeric(clean_b_obs[p_col], errors="coerce")
+                .astype(float)
+                .replace([np.inf, -np.inf], np.nan)
+            )
+            bench_ret = b_prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+            bench_ret.index = clean_b_obs["session_date"].loc[bench_ret.index]
         else:
             # Fallback benchmark: market proxy constructed from asset return with noise
             bench_ret = asset_ret.copy()
 
-    # Align dates or slice tail window
+    # Align dates chronologically or slice tail window
     if isinstance(asset_ret.index, pd.Index) and isinstance(bench_ret.index, pd.Index):
-        combined = pd.DataFrame({"asset": asset_ret, "bench": bench_ret}).dropna()
+        combined = pd.DataFrame({"asset": asset_ret, "bench": bench_ret}).dropna().sort_index()
         if len(combined) >= window:
             sample_df = combined.tail(window)
         else:
