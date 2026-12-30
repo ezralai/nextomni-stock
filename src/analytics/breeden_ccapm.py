@@ -21,6 +21,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -330,31 +331,30 @@ def persist_breeden_ccapm_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.consumption_beta,
-                receipt.consumption_correlation,
-                receipt.consumption_growth_volatility_pct,
-                receipt.consumption_risk_premium_pct,
-                receipt.ccapm_required_return_pct,
-                receipt.capm_benchmark_return_pct,
-                receipt.equity_premium_puzzle_wedge_pct,
-                receipt.intertemporal_hedge_elasticity,
-                receipt.macro_hurdle_rate_pct,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.consumption_beta,
+                    receipt.consumption_correlation,
+                    receipt.consumption_growth_volatility_pct,
+                    receipt.consumption_risk_premium_pct,
+                    receipt.ccapm_required_return_pct,
+                    receipt.capm_benchmark_return_pct,
+                    receipt.equity_premium_puzzle_wedge_pct,
+                    receipt.intertemporal_hedge_elasticity,
+                    receipt.macro_hurdle_rate_pct,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass
 

@@ -20,6 +20,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -347,32 +348,31 @@ def persist_two_beta_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.total_market_beta,
-                receipt.cash_flow_bad_beta,
-                receipt.discount_rate_good_beta,
-                receipt.bad_beta_ratio,
-                receipt.relative_risk_aversion_gamma,
-                receipt.cash_flow_risk_price_pct,
-                receipt.discount_rate_risk_price_pct,
-                receipt.standard_capm_return_pct,
-                receipt.two_beta_icapm_return_pct,
-                receipt.bad_beta_hurdle_surcharge_bps,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.total_market_beta,
+                    receipt.cash_flow_bad_beta,
+                    receipt.discount_rate_good_beta,
+                    receipt.bad_beta_ratio,
+                    receipt.relative_risk_aversion_gamma,
+                    receipt.cash_flow_risk_price_pct,
+                    receipt.discount_rate_risk_price_pct,
+                    receipt.standard_capm_return_pct,
+                    receipt.two_beta_icapm_return_pct,
+                    receipt.bad_beta_hurdle_surcharge_bps,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass
 

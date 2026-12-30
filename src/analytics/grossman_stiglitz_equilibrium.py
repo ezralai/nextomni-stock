@@ -20,6 +20,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -423,34 +424,33 @@ def persist_grossman_stiglitz_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.fundamental_variance,
-                receipt.signal_noise_variance,
-                receipt.noise_trader_variance,
-                receipt.risk_aversion,
-                receipt.information_cost,
-                receipt.equilibrium_informed_fraction,
-                receipt.price_informativeness,
-                receipt.uninformed_posterior_variance,
-                receipt.informed_posterior_variance,
-                receipt.gross_informational_value,
-                receipt.net_informational_alpha,
-                receipt.noise_to_signal_ratio,
-                receipt.informational_regime,
-                receipt.expected_alpha_boost_bps,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.fundamental_variance,
+                    receipt.signal_noise_variance,
+                    receipt.noise_trader_variance,
+                    receipt.risk_aversion,
+                    receipt.information_cost,
+                    receipt.equilibrium_informed_fraction,
+                    receipt.price_informativeness,
+                    receipt.uninformed_posterior_variance,
+                    receipt.informed_posterior_variance,
+                    receipt.gross_informational_value,
+                    receipt.net_informational_alpha,
+                    receipt.noise_to_signal_ratio,
+                    receipt.informational_regime,
+                    receipt.expected_alpha_boost_bps,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass

@@ -18,6 +18,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -353,30 +354,29 @@ def persist_hong_stein_crash_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.opinion_dispersion_ratio,
-                receipt.short_sale_constraint_tightness,
-                receipt.turnover_ratio,
-                receipt.latent_information_overhang,
-                receipt.conditional_crash_skewness,
-                receipt.crash_vulnerability_index,
-                receipt.downside_volatility_surcharge_pct,
-                receipt.expected_crash_drawdown_pct,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.opinion_dispersion_ratio,
+                    receipt.short_sale_constraint_tightness,
+                    receipt.turnover_ratio,
+                    receipt.latent_information_overhang,
+                    receipt.conditional_crash_skewness,
+                    receipt.crash_vulnerability_index,
+                    receipt.downside_volatility_surcharge_pct,
+                    receipt.expected_crash_drawdown_pct,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass
 

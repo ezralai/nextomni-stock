@@ -17,6 +17,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -336,29 +337,28 @@ def persist_kyle_xiong_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.arbitrageur_wealth_ratio,
-                receipt.wealth_drawdown_pct,
-                receipt.risk_bearing_capacity,
-                receipt.contagion_spillover_beta,
-                receipt.non_fundamental_excess_corr,
-                receipt.forced_liquidation_pressure,
-                receipt.liquidation_discount_pct,
-                receipt.volatility_amplification_factor,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.arbitrageur_wealth_ratio,
+                    receipt.wealth_drawdown_pct,
+                    receipt.risk_bearing_capacity,
+                    receipt.contagion_spillover_beta,
+                    receipt.non_fundamental_excess_corr,
+                    receipt.forced_liquidation_pressure,
+                    receipt.liquidation_discount_pct,
+                    receipt.volatility_amplification_factor,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass

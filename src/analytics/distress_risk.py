@@ -34,6 +34,7 @@ References:
     Journal of Financial Economics, 33(1), 3-56.
 """
 
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -288,20 +289,19 @@ def evaluate_distress_risk_profile(
     prices: List[float] = []
 
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT close_price FROM stock_observations
-            WHERE ticker = ?
-            ORDER BY observation_time ASC
-            """,
-            (clean_ticker,),
-        )
-        rows = cursor.fetchall()
-        if rows:
-            prices = [float(r[0]) for r in rows if r[0] is not None and float(r[0]) > 0]
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT close_price FROM stock_observations
+                WHERE ticker = ?
+                ORDER BY observation_time ASC
+                """,
+                (clean_ticker,),
+            )
+            rows = cursor.fetchall()
+            if rows:
+                prices = [float(r[0]) for r in rows if r[0] is not None and float(r[0]) > 0]
     except Exception:
         prices = []
 

@@ -452,8 +452,8 @@ def save_raw_payload(
     db_path: Optional[Path] = None,
 ) -> None:
     """Store raw provider payload as JSON for auditing and reproducibility."""
-    conn = get_connection(db_path)
     sanitized = _sanitize_for_json(payload)
+    conn = get_connection(db_path)
     try:
         with conn:
             conn.execute(
@@ -828,12 +828,14 @@ def backup_database(
         raise ValueError(f"Backup destination cannot overwrite the active source database: {target_path}")
 
     src_conn = get_connection(source_path)
-    dst_conn = sqlite3.connect(str(target_path))
     try:
-        with dst_conn:
-            src_conn.backup(dst_conn, pages=250)
+        dst_conn = sqlite3.connect(str(target_path))
+        try:
+            with dst_conn:
+                src_conn.backup(dst_conn, pages=250)
+        finally:
+            dst_conn.close()
     finally:
-        dst_conn.close()
         src_conn.close()
 
     # Cryptographically verify the backup snapshot

@@ -17,6 +17,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -314,28 +315,27 @@ def persist_admati_pfleiderer_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.discretionary_liquidity_ratio,
-                receipt.clumping_index,
-                receipt.market_depth_multiplier,
-                receipt.kyle_lambda_reduction_pct,
-                receipt.execution_slippage_discount_bps,
-                receipt.recommended_execution_window,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.discretionary_liquidity_ratio,
+                    receipt.clumping_index,
+                    receipt.market_depth_multiplier,
+                    receipt.kyle_lambda_reduction_pct,
+                    receipt.execution_slippage_discount_bps,
+                    receipt.recommended_execution_window,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass
 

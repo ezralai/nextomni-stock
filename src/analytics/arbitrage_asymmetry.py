@@ -41,6 +41,7 @@ References:
     Journal of Financial Economics, 66(2-3), 271-306.
 """
 
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -293,24 +294,23 @@ def evaluate_arbitrage_asymmetry_profile(
     volumes: List[float] = []
 
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT close_price, volume FROM stock_observations
-            WHERE ticker = ?
-            ORDER BY observation_time ASC
-            """,
-            (clean_ticker,),
-        )
-        rows = cursor.fetchall()
-        if rows:
-            for r in rows:
-                if r[0] is not None and float(r[0]) > 0:
-                    prices.append(float(r[0]))
-                    vol = float(r[1]) if r[1] is not None and float(r[1]) > 0 else 1_000_000.0
-                    volumes.append(vol)
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT close_price, volume FROM stock_observations
+                WHERE ticker = ?
+                ORDER BY observation_time ASC
+                """,
+                (clean_ticker,),
+            )
+            rows = cursor.fetchall()
+            if rows:
+                for r in rows:
+                    if r[0] is not None and float(r[0]) > 0:
+                        prices.append(float(r[0]))
+                        vol = float(r[1]) if r[1] is not None and float(r[1]) > 0 else 1_000_000.0
+                        volumes.append(vol)
     except Exception:
         prices = []
         volumes = []

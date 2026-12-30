@@ -34,6 +34,7 @@ References:
     The Journal of Finance, 56(3), 877-919.
 """
 
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -271,23 +272,22 @@ def evaluate_momentum_lifecycle_profile(
     volumes: List[float] = []
 
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT close_price, volume FROM stock_observations
-            WHERE ticker = ?
-            ORDER BY observation_time ASC
-            """,
-            (clean_ticker,),
-        )
-        rows = cursor.fetchall()
-        if rows:
-            for r in rows:
-                if r[0] is not None and float(r[0]) > 0:
-                    prices.append(float(r[0]))
-                    volumes.append(float(r[1]) if r[1] is not None else 1_200_000.0)
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT close_price, volume FROM stock_observations
+                WHERE ticker = ?
+                ORDER BY observation_time ASC
+                """,
+                (clean_ticker,),
+            )
+            rows = cursor.fetchall()
+            if rows:
+                for r in rows:
+                    if r[0] is not None and float(r[0]) > 0:
+                        prices.append(float(r[0]))
+                        volumes.append(float(r[1]) if r[1] is not None else 1_200_000.0)
     except Exception:
         prices = []
         volumes = []

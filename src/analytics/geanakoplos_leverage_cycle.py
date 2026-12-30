@@ -22,6 +22,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -351,30 +352,29 @@ def persist_geanakoplos_leverage_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.collateral_haircut_m,
-                receipt.baseline_haircut_m0,
-                receipt.effective_leverage_ratio,
-                receipt.haircut_tightening_ratio,
-                receipt.forced_deleveraging_pressure,
-                receipt.collateral_squeeze_markdown_pct,
-                receipt.volatility_amplification_multiple,
-                receipt.leverage_hurdle_surcharge_pct,
-                receipt.total_leverage_hurdle_pct,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.collateral_haircut_m,
+                    receipt.baseline_haircut_m0,
+                    receipt.effective_leverage_ratio,
+                    receipt.haircut_tightening_ratio,
+                    receipt.forced_deleveraging_pressure,
+                    receipt.collateral_squeeze_markdown_pct,
+                    receipt.volatility_amplification_multiple,
+                    receipt.leverage_hurdle_surcharge_pct,
+                    receipt.total_leverage_hurdle_pct,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass

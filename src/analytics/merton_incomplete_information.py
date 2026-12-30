@@ -21,6 +21,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -335,29 +336,28 @@ def persist_merton_incomplete_info_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.investor_recognition_ratio_q,
-                receipt.idiosyncratic_variance,
-                receipt.market_equity_beta,
-                receipt.shadow_cost_lambda,
-                receipt.capm_required_return_pct,
-                receipt.merton_shadow_surcharge_pct,
-                receipt.merton_shadow_surcharge_bps,
-                receipt.total_required_hurdle_pct,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.investor_recognition_ratio_q,
+                    receipt.idiosyncratic_variance,
+                    receipt.market_equity_beta,
+                    receipt.shadow_cost_lambda,
+                    receipt.capm_required_return_pct,
+                    receipt.merton_shadow_surcharge_pct,
+                    receipt.merton_shadow_surcharge_bps,
+                    receipt.total_required_hurdle_pct,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass

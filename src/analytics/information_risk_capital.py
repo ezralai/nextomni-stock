@@ -20,6 +20,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -336,31 +337,30 @@ def persist_information_risk_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.pin,
-                receipt.market_equity_beta,
-                receipt.info_risk_beta,
-                receipt.baseline_market_pin,
-                receipt.cost_of_capital_surcharge_pct,
-                receipt.capm_required_return_pct,
-                receipt.total_required_hurdle_pct,
-                receipt.cost_of_capital_surcharge_bps,
-                receipt.lambda_info_factor_premium,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.pin,
+                    receipt.market_equity_beta,
+                    receipt.info_risk_beta,
+                    receipt.baseline_market_pin,
+                    receipt.cost_of_capital_surcharge_pct,
+                    receipt.capm_required_return_pct,
+                    receipt.total_required_hurdle_pct,
+                    receipt.cost_of_capital_surcharge_bps,
+                    receipt.lambda_info_factor_premium,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass
 

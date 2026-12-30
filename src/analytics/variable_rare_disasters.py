@@ -19,6 +19,7 @@ Key Insights:
 """
 
 from __future__ import annotations
+from contextlib import closing
 
 import hashlib
 import hmac
@@ -339,31 +340,30 @@ def persist_rare_disasters_record(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
     """
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON;")
-        cursor.execute(create_sql)
-        cursor.execute(
-            insert_sql,
-            (
-                receipt.ticker,
-                receipt.latest_price,
-                receipt.disaster_arrival_rate_lambda,
-                receipt.consumption_factor_b,
-                receipt.firm_dividend_recovery_factor_f,
-                receipt.pricing_kernel_disaster_spike,
-                receipt.disaster_resilience_premium_pct,
-                receipt.disaster_resilience_premium_bps,
-                receipt.capm_required_return_pct,
-                receipt.total_disaster_hurdle_pct,
-                receipt.implied_price_dividend_multiple,
-                receipt.regime,
-                receipt.audit_digest,
-                receipt.calculated_at,
-            ),
-        )
-        conn.commit()
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute(create_sql)
+            cursor.execute(
+                insert_sql,
+                (
+                    receipt.ticker,
+                    receipt.latest_price,
+                    receipt.disaster_arrival_rate_lambda,
+                    receipt.consumption_factor_b,
+                    receipt.firm_dividend_recovery_factor_f,
+                    receipt.pricing_kernel_disaster_spike,
+                    receipt.disaster_resilience_premium_pct,
+                    receipt.disaster_resilience_premium_bps,
+                    receipt.capm_required_return_pct,
+                    receipt.total_disaster_hurdle_pct,
+                    receipt.implied_price_dividend_multiple,
+                    receipt.regime,
+                    receipt.audit_digest,
+                    receipt.calculated_at,
+                ),
+            )
+            conn.commit()
     except Exception:
         pass
 

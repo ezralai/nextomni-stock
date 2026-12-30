@@ -35,6 +35,7 @@ References:
     The Journal of Finance, 57(2), 985-1019.
 """
 
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -308,23 +309,22 @@ def evaluate_gradual_diffusion_profile(
     volumes: List[float] = []
 
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT close_price, volume FROM stock_observations
-            WHERE ticker = ?
-            ORDER BY observation_time ASC
-            """,
-            (clean_ticker,),
-        )
-        rows = cursor.fetchall()
-        if rows:
-            for r in rows:
-                if r[0] is not None and float(r[0]) > 0:
-                    prices.append(float(r[0]))
-                    volumes.append(float(r[1]) if r[1] is not None else 1_000_000.0)
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT close_price, volume FROM stock_observations
+                WHERE ticker = ?
+                ORDER BY observation_time ASC
+                """,
+                (clean_ticker,),
+            )
+            rows = cursor.fetchall()
+            if rows:
+                for r in rows:
+                    if r[0] is not None and float(r[0]) > 0:
+                        prices.append(float(r[0]))
+                        volumes.append(float(r[1]) if r[1] is not None else 1_000_000.0)
     except Exception:
         prices = []
         volumes = []
