@@ -11,13 +11,13 @@ References:
     Stock Portfolio Optimization and Asset Allocation. Harvard Business School Press.
 """
 
-import hashlib
 import hmac
 import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from numbers import Integral
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -254,17 +254,29 @@ def compute_resampled_efficient_frontier(
         validate_ticker(t)
 
     assert_finite_number(risk_free_rate, "risk_free_rate")
-    num_simulations = max(20, min(num_simulations, 500))
-    num_frontier_points = max(5, min(num_frontier_points, 50))
+    if isinstance(num_simulations, bool) or not isinstance(num_simulations, Integral) or int(num_simulations) < 1:
+        raise ValueError(f"num_simulations must be an integer >= 1, got {num_simulations}")
+    if isinstance(num_frontier_points, bool) or not isinstance(num_frontier_points, Integral) or int(num_frontier_points) < 2:
+        raise ValueError(f"num_frontier_points must be an integer >= 2, got {num_frontier_points}")
+    if isinstance(random_state, bool) or not isinstance(random_state, Integral):
+        raise ValueError(f"random_state must be an integer, got {random_state}")
+    num_simulations = max(20, min(int(num_simulations), 500))
+    num_frontier_points = max(5, min(int(num_frontier_points), 50))
+    random_state = int(random_state)
 
-    t_obs, n_assets = returns_df.shape
+    clean_returns = (
+        returns_df.apply(pd.to_numeric, errors="coerce")
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna()
+    )
+    t_obs, n_assets = clean_returns.shape
     if n_assets == 0 or t_obs < 10:
         raise ValueError("Insufficient return observations to compute resampled efficient frontier.")
 
     # 1. Base estimation on true historical data
-    lw_receipt = compute_ledoit_wolf_covariance(returns_df)
+    lw_receipt = compute_ledoit_wolf_covariance(clean_returns)
     cov_daily = lw_receipt.shrunk_covariance.values
-    mu_daily = returns_df.mean().values
+    mu_daily = clean_returns.mean().values
 
     # Annualize moments
     mu_ann = mu_daily * 252.0

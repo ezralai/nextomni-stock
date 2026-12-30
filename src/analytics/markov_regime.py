@@ -11,19 +11,17 @@ References:
     Journal of Econometrics, 60(1-2), 1-22.
 """
 
-import hashlib
 import hmac
 import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from numbers import Integral
+from typing import Any, Dict, Tuple
 
 import numpy as np
 import pandas as pd
 
-from src.data.db import get_observations
-from src.security.validators import assert_finite_number, validate_ticker
+from src.security.validators import validate_ticker
 from src.security.audit import compute_receipt_hmac
 
 
@@ -191,6 +189,12 @@ def fit_two_state_markov_switching(
     Returns:
         Tuple of (mu, var, trans_matrix, filtered_probs, smoothed_probs, log_likelihood).
     """
+    if isinstance(max_iter, bool) or not isinstance(max_iter, Integral) or int(max_iter) < 1:
+        raise ValueError(f"max_iter must be an integer >= 1, got {max_iter}")
+    if isinstance(tol, bool) or not math.isfinite(tol) or tol < 0.0:
+        raise ValueError(f"tol must be a finite non-negative number, got {tol}")
+    max_iter = int(max_iter)
+
     clean_ret = np.asarray(returns, dtype=float)
     clean_ret = clean_ret[np.isfinite(clean_ret)]
     n = len(clean_ret)
@@ -213,6 +217,7 @@ def fit_two_state_markov_switching(
     ])
 
     prev_log_lik = -float("inf")
+    last_log_lik = 0.0
     filtered = np.zeros((n, 2))
     smoothed = np.zeros((n, 2))
 
@@ -224,6 +229,7 @@ def fit_two_state_markov_switching(
         if math.isnan(log_lik) or math.isinf(log_lik):
             break
 
+        last_log_lik = log_lik
         if abs(log_lik - prev_log_lik) < tol:
             break
         prev_log_lik = log_lik
@@ -266,7 +272,7 @@ def fit_two_state_markov_switching(
         filtered = filtered[:, ::-1]
         smoothed = smoothed[:, ::-1]
 
-    return mu, var, trans_matrix, filtered, smoothed, prev_log_lik
+    return mu, var, trans_matrix, filtered, smoothed, last_log_lik
 
 
 def evaluate_markov_regime_profile(
@@ -285,15 +291,22 @@ def evaluate_markov_regime_profile(
         MarkovRegimeReceipt with regime probabilities, expected durations, and cryptographic HMAC signature.
     """
     valid_ticker = validate_ticker(ticker.strip().upper())
-    window = max(40, min(window, 504))
+    if isinstance(window, bool) or not isinstance(window, Integral) or int(window) < 1:
+        raise ValueError(f"window must be an integer >= 1, got {window}")
+    window = max(40, min(int(window), 504))
 
-    clean_p = prices.dropna().astype(float)
+    clean_p = (
+        pd.to_numeric(prices, errors="coerce")
+        .astype(float)
+        .replace([np.inf, -np.inf], np.nan)
+    )
+    clean_p = clean_p[clean_p > 0].dropna()
     if len(clean_p) < 40:
         raise ValueError(f"Insufficient price history for {valid_ticker} (minimum 40 required).")
 
     # Use window tail
     tail_p = clean_p.iloc[-window:]
-    returns = tail_p.pct_change().dropna().values
+    returns = tail_p.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna().values
     sample_size = len(returns)
 
     mu, var, trans_mat, filtered, smoothed, log_lik = fit_two_state_markov_switching(returns)
