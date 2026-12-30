@@ -474,7 +474,6 @@ def evaluate_factor_attribution(
 
     returns_matrix = build_aligned_returns_matrix(
         tickers=exch_stocks,
-        exchange=clean_exchange,
         db_path=db_path,
         min_sessions=min_sessions,
     )

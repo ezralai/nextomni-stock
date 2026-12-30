@@ -61,7 +61,7 @@ def test_factor_attribution_accepts_dataframe_from_get_all_stocks(monkeypatch):
     monkeypatch.setattr("src.analytics.factor_attribution.get_all_stocks", lambda db_path=None: stocks_df)
     monkeypatch.setattr(
         "src.analytics.factor_attribution.build_aligned_returns_matrix",
-        lambda tickers, exchange, db_path=None, min_sessions=60: mock_returns,
+        lambda tickers, db_path=None, min_sessions=60: mock_returns,
     )
 
     rec = evaluate_factor_attribution("JPM", exchange="XNYS", min_sessions=30)

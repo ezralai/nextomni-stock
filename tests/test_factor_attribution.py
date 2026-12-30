@@ -171,7 +171,7 @@ def test_evaluate_factor_attribution_integration(monkeypatch: pytest.MonkeyPatch
     )
     monkeypatch.setattr(
         "src.analytics.factor_attribution.build_aligned_returns_matrix",
-        lambda tickers, exchange, db_path=None, min_sessions=60: mock_returns,
+        lambda tickers, db_path=None, min_sessions=60: mock_returns,
     )
 
     receipt = evaluate_factor_attribution(ticker="JPM", exchange="XNYS", min_sessions=30)

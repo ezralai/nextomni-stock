@@ -19,9 +19,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -290,18 +290,22 @@ def evaluate_fama_macbeth_profile(
     if len(clean_universe) < 4:
         raise ValueError("Universe must contain at least 4 distinct assets for cross-sectional regression")
     assert_finite_number(lookback_window, "lookback_window")
+    if isinstance(lookback_window, bool) or not isinstance(lookback_window, Integral) or int(lookback_window) < 25:
+        raise ValueError(f"lookback_window must be an integer >= 25, got {lookback_window}")
+    lookback_window = int(lookback_window)
     assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
 
-    # Load aligned returns
+    # Load aligned returns using canonical min_sessions parameter
     df_returns = build_aligned_returns_matrix(
         all_tickers,
-        lookback_window=lookback_window,
+        min_sessions=25,
         db_path=db_path,
     )
     if df_returns.empty or len(df_returns) < 25:
         raise ValueError(
             f"Insufficient aligned price history for universe {clean_universe}. Ensure tickers are synchronized."
         )
+    df_returns = df_returns.tail(lookback_window)
 
     # Check that benchmark exists in returns
     if clean_bench not in df_returns.columns:
