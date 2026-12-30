@@ -35,13 +35,13 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Union
 
 import numpy as np
+import pandas as pd
 
 import src.data.db as db
 from src.security.validators import assert_finite_number, validate_ticker
@@ -108,17 +108,25 @@ class AltmanZScoreReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
 def classify_solvency_regime(
     altman_z: float,
     default_prob_pct: float,
     is_negative_equity: bool,
 ) -> str:
     """Classify corporate solvency regime using Altman and Ohlson joint thresholds."""
-    if is_negative_equity or altman_z < 1.81 or default_prob_pct >= 35.0:
+    z_val = _validate_real(altman_z, "altman_z")
+    prob_val = _validate_real(default_prob_pct, "default_prob_pct")
+    if is_negative_equity or z_val < 1.81 or prob_val >= 35.0:
         return "ACUTE_CREDIT_DISTRESS"
-    if altman_z < 2.20 or default_prob_pct >= 15.0:
+    if z_val < 2.20 or prob_val >= 15.0:
         return "VULNERABLE_GREY_ZONE"
-    if altman_z < 2.99 or default_prob_pct >= 5.0:
+    if z_val < 2.99 or prob_val >= 5.0:
         return "STABLE_MODERATE_SOLVENCY"
     return "SOLVENT_FORTRESS_SAFE"
 
@@ -161,21 +169,34 @@ def calculate_altman_zscore(
         AltmanZScoreReceipt with multi-factor ratios, scores, and regime.
     """
     ticker_clean = validate_ticker(ticker)
-    assert_finite_number(latest_price, "latest_price")
-    assert_finite_number(total_assets, "total_assets")
-    assert_finite_number(total_liabilities, "total_liabilities")
-    assert_finite_number(working_capital, "working_capital")
-    assert_finite_number(retained_earnings, "retained_earnings")
-    assert_finite_number(ebit, "ebit")
-    assert_finite_number(sales, "sales")
-    assert_finite_number(market_cap, "market_cap")
-    assert_finite_number(current_assets, "current_assets")
-    assert_finite_number(current_liabilities, "current_liabilities")
-    assert_finite_number(net_income, "net_income")
-    assert_finite_number(funds_from_operations, "funds_from_operations")
+    latest_price = _validate_real(latest_price, "latest_price")
+    total_assets = _validate_real(total_assets, "total_assets")
+    total_liabilities = _validate_real(total_liabilities, "total_liabilities")
+    working_capital = _validate_real(working_capital, "working_capital")
+    retained_earnings = _validate_real(retained_earnings, "retained_earnings")
+    ebit = _validate_real(ebit, "ebit")
+    sales = _validate_real(sales, "sales")
+    market_cap = _validate_real(market_cap, "market_cap")
+    current_assets = _validate_real(current_assets, "current_assets")
+    current_liabilities = _validate_real(current_liabilities, "current_liabilities")
+    net_income = _validate_real(net_income, "net_income")
+    funds_from_operations = _validate_real(funds_from_operations, "funds_from_operations")
 
     if prior_net_income is not None:
-        assert_finite_number(prior_net_income, "prior_net_income")
+        prior_net_income = _validate_real(prior_net_income, "prior_net_income")
+
+    if latest_price <= 0.0:
+        raise ValueError(f"latest_price must be strictly positive, got {latest_price}")
+    if total_assets <= 0.0:
+        raise ValueError(f"total_assets must be strictly positive, got {total_assets}")
+    if total_liabilities < 0.0:
+        raise ValueError(f"total_liabilities must be non-negative, got {total_liabilities}")
+    if market_cap < 0.0:
+        raise ValueError(f"market_cap must be non-negative, got {market_cap}")
+    if current_assets < 0.0:
+        raise ValueError(f"current_assets must be non-negative, got {current_assets}")
+    if current_liabilities < 0.0:
+        raise ValueError(f"current_liabilities must be non-negative, got {current_liabilities}")
 
     # Safety denominator floor to prevent division-by-zero
     eps = 1e-6
@@ -345,7 +366,12 @@ def evaluate_solvency_profile(
     try:
         obs = db.get_observations(clean_ticker, db_path=db_path)
         if obs is not None and not obs.empty and "close" in obs.columns:
-            latest_price = float(obs["close"].iloc[-1])
+            if "session_date" in obs.columns:
+                obs = obs.sort_values("session_date").drop_duplicates(subset=["session_date"])
+            valid_close = pd.to_numeric(obs["close"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+            valid_close = valid_close[valid_close > 0.0]
+            if not valid_close.empty:
+                latest_price = float(valid_close.iloc[-1])
     except Exception:
         latest_price = 100.0
 

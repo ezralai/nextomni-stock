@@ -37,13 +37,15 @@ References:
     Review of Accounting Studies, 10(2-3), 133-170.
 """
 
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import hmac
 import math
+import numbers
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -117,6 +119,12 @@ class PiotroskiFScoreReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
 def classify_fscore_regime(f_score: int) -> str:
     """Classify corporate asset into Piotroski fundamental health regimes.
 
@@ -126,11 +134,17 @@ def classify_fscore_regime(f_score: int) -> str:
         VULNERABLE_VALUE_TRAP: F in [3, 4]. Weakening fundamentals, declining margins, or leverage buildup.
         ACUTE_FUNDAMENTAL_DISTRESS: F in [0, 2]. Severe operational decay, cash burn, and high failure risk.
     """
-    if f_score >= 8:
+    _validate_real(f_score, "f_score")
+    if not isinstance(f_score, numbers.Integral) or isinstance(f_score, bool):
+        raise ValueError(f"f_score must be an integer in [0, 9], got {f_score!r}")
+    score = int(f_score)
+    if score < 0 or score > 9:
+        raise ValueError(f"f_score must be in [0, 9], got {score}")
+    if score >= 8:
         return "STRONG_FUNDAMENTAL_COMPOUNDER"
-    elif f_score >= 5:
+    elif score >= 5:
         return "SOUND_FINANCIAL_PROFILE"
-    elif f_score >= 3:
+    elif score >= 3:
         return "VULNERABLE_VALUE_TRAP"
     else:
         return "ACUTE_FUNDAMENTAL_DISTRESS"
@@ -171,18 +185,24 @@ def calculate_piotroski_fscore(
     Returns:
         PiotroskiFScoreReceipt with cryptographic HMAC-SHA256 signature.
     """
-    assert_finite_number(latest_price, "latest_price")
-    assert_finite_number(net_income, "net_income")
-    assert_finite_number(operating_cash_flow, "operating_cash_flow")
-    assert_finite_number(total_assets, "total_assets")
-    assert_finite_number(return_on_assets_pct, "return_on_assets_pct")
-    assert_finite_number(delta_roa_pct, "delta_roa_pct")
-    assert_finite_number(delta_long_term_debt, "delta_long_term_debt")
-    assert_finite_number(delta_current_ratio, "delta_current_ratio")
-    assert_finite_number(shares_dilution_pct, "shares_dilution_pct")
-    assert_finite_number(delta_gross_margin_pct, "delta_gross_margin_pct")
-    assert_finite_number(delta_asset_turnover, "delta_asset_turnover")
-    assert_finite_number(market_cap, "market_cap")
+    if not isinstance(ticker, str) or not ticker.strip():
+        raise ValueError("ticker must be a non-empty string")
+    clean_ticker = ticker.strip()
+    if any(ch in clean_ticker for ch in (";", "'", '"', "/", "\\", "\n", "\r", "\x00")) or " " in clean_ticker:
+        raise ValueError(f"Invalid ticker format '{ticker}'")
+
+    latest_price = _validate_real(latest_price, "latest_price")
+    net_income = _validate_real(net_income, "net_income")
+    operating_cash_flow = _validate_real(operating_cash_flow, "operating_cash_flow")
+    total_assets = _validate_real(total_assets, "total_assets")
+    return_on_assets_pct = _validate_real(return_on_assets_pct, "return_on_assets_pct")
+    delta_roa_pct = _validate_real(delta_roa_pct, "delta_roa_pct")
+    delta_long_term_debt = _validate_real(delta_long_term_debt, "delta_long_term_debt")
+    delta_current_ratio = _validate_real(delta_current_ratio, "delta_current_ratio")
+    shares_dilution_pct = _validate_real(shares_dilution_pct, "shares_dilution_pct")
+    delta_gross_margin_pct = _validate_real(delta_gross_margin_pct, "delta_gross_margin_pct")
+    delta_asset_turnover = _validate_real(delta_asset_turnover, "delta_asset_turnover")
+    market_cap = _validate_real(market_cap, "market_cap")
 
     if latest_price <= 0:
         raise ValueError(f"Latest price must be strictly positive, got {latest_price}")
@@ -231,17 +251,17 @@ def calculate_piotroski_fscore(
     is_value_trap = bool(f_score <= 3)
 
     summary = (
-        f"{ticker} Piotroski F-Score ({regime}): F={f_score}/9 "
+        f"{clean_ticker} Piotroski F-Score ({regime}): F={f_score}/9 "
         f"[Profitability={profitability_subtotal}/4, Leverage/Liquidity={leverage_liquidity_subtotal}/3, "
         f"Efficiency={operating_efficiency_subtotal}/2], ROA={return_on_assets_pct:+.1f}%, "
         f"CFO=${operating_cash_flow:,.0f}, Net Income=${net_income:,.0f}, "
         f"Strong Compounder={'YES' if is_strong_compounder else 'NO'}, "
-        f"Value Trap Trap={'YES' if is_value_trap else 'NO'}, "
+        f"Value Trap={'YES' if is_value_trap else 'NO'}, "
         f"Expected Fundamental Alpha={expected_fundamental_alpha_pct:+.2f}%/yr."
     )
 
     return PiotroskiFScoreReceipt(
-        ticker=ticker,
+        ticker=clean_ticker,
         latest_price=latest_price,
         f_score=f_score,
         profitability_points=profitability_subtotal,
@@ -306,20 +326,24 @@ def evaluate_piotroski_fscore_profile(
     prices: List[float] = []
 
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT close_price FROM stock_observations
-            WHERE ticker = ?
-            ORDER BY observation_time ASC
-            """,
-            (clean_ticker,),
-        )
-        rows = cursor.fetchall()
-        if rows:
-            prices = [float(r[0]) for r in rows if r[0] is not None and float(r[0]) > 0]
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT close_price FROM stock_observations
+                WHERE ticker = ?
+                ORDER BY observation_time ASC
+                """,
+                (clean_ticker,),
+            )
+            rows = cursor.fetchall()
+            if rows:
+                for r in rows:
+                    if r[0] is None:
+                        continue
+                    val = float(r[0])
+                    if math.isfinite(val) and val > 0.0:
+                        prices.append(val)
     except Exception:
         prices = []
 
@@ -350,7 +374,7 @@ def evaluate_piotroski_fscore_profile(
         if delta_asset_turnover is None:
             delta_asset_turnover = 0.04 if trailing_ret > 0 else -0.02
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 60)
         mcap = latest_p * 60_000_000.0
         if total_assets is None:
