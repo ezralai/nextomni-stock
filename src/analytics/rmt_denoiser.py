@@ -408,7 +408,7 @@ def evaluate_rmt_denoising_profile(
     else:
         mic = validate_exchange(exchange or "XNYS")
         screener_records = screen_asset_universe(
-            exchange=mic, min_sessions=lookback_sessions, db_path=db_path
+            exchange=mic, min_observations=lookback_sessions, db_path=db_path
         )
         validated_tickers = [r.ticker for r in screener_records[:12]]
 
