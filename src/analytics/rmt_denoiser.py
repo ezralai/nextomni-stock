@@ -15,9 +15,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -103,6 +103,9 @@ def compute_marchenko_pastur_pdf(
     """
     assert_finite_number(var, "var")
     assert_finite_number(q, "q")
+    if isinstance(pts, bool) or not isinstance(pts, Integral) or int(pts) < 2:
+        raise ValueError(f"pts must be an integer >= 2, got {pts}")
+    pts = int(pts)
     if var <= 0.0:
         raise ValueError(f"Variance must be positive, got {var}")
     if q <= 0.0:
@@ -147,8 +150,15 @@ def fit_marchenko_pastur_bounds(
         Tuple of (fitted_sigma2, lambda_minus, lambda_plus).
     """
     evals = np.asarray(eigenvalues, dtype=float)
+    evals = evals[np.isfinite(evals)]
     if len(evals) < 2:
-        raise ValueError(f"At least 2 eigenvalues required, got {len(evals)}")
+        raise ValueError(f"At least 2 finite eigenvalues required, got {len(evals)}")
+
+    # Guard zero-variance spectrum (e.g. identity correlation matrix) where gaussian_kde is singular
+    if float(np.std(evals)) <= 1e-12:
+        best_var = float(np.clip(np.mean(evals), 0.01, 1.0))
+        _, _, l_minus, l_plus = compute_marchenko_pastur_pdf(best_var, q, pts=10)
+        return best_var, l_minus, l_plus
 
     # KDE over empirical eigenvalues
     kde = gaussian_kde(evals, bw_method=bwidth)
@@ -227,12 +237,17 @@ def denoise_covariance_matrix(
         raw_cov = np.asarray(cov_matrix, dtype=float)
 
     n_assets = raw_cov.shape[0]
-    if raw_cov.shape[0] != raw_cov.shape[1]:
+    if raw_cov.ndim != 2 or raw_cov.shape[0] != raw_cov.shape[1]:
         raise ValueError(f"Covariance matrix must be square, got {raw_cov.shape}")
+    if not np.all(np.isfinite(raw_cov)):
+        raise ValueError("Covariance matrix must contain only finite values.")
     if n_assets < 2:
         raise ValueError(f"At least 2 assets required for RMT denoising, got {n_assets}")
-    if sample_sessions < 5:
+    if isinstance(sample_sessions, bool) or not isinstance(sample_sessions, Integral) or int(sample_sessions) < 5:
         raise ValueError(f"Insufficient sample sessions ({sample_sessions})")
+    sample_sessions = int(sample_sessions)
+    if isinstance(shrinkage_alpha, bool) or not math.isfinite(shrinkage_alpha):
+        raise ValueError(f"shrinkage_alpha must be finite, got {shrinkage_alpha}")
 
     q = float(sample_sessions) / float(n_assets)
 
@@ -382,9 +397,9 @@ def evaluate_rmt_denoising_profile(
     Returns:
         Tuple of (RmtDenoiserReceipt, raw_covariance_df, denoised_covariance_df).
     """
-    assert_finite_number(lookback_sessions, "lookback_sessions")
-    if lookback_sessions < 40:
-        raise ValueError(f"Lookback sessions must be at least 40, got {lookback_sessions}")
+    if isinstance(lookback_sessions, bool) or not isinstance(lookback_sessions, Integral) or int(lookback_sessions) < 40:
+        raise ValueError(f"Lookback sessions must be at least 40 (integer), got {lookback_sessions}")
+    lookback_sessions = int(lookback_sessions)
 
     validated_tickers: List[str] = []
     if tickers:

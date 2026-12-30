@@ -81,11 +81,23 @@ def calculate_bivariate_lower_tail_dependence(
         Tuple of (hybrid_lambda, empirical_lambda, clayton_lambda).
     """
     n = min(len(u1), len(u2))
-    if n < 10 or threshold <= 0.0 or threshold >= 1.0:
+    if (
+        n < 10
+        or isinstance(threshold, bool)
+        or not math.isfinite(threshold)
+        or threshold <= 0.0
+        or threshold >= 1.0
+    ):
         return 0.0, 0.0, 0.0
 
-    u1_c = u1[:n]
-    u2_c = u2[:n]
+    u1_raw = np.asarray(u1[:n], dtype=float)
+    u2_raw = np.asarray(u2[:n], dtype=float)
+    finite_mask = np.isfinite(u1_raw) & np.isfinite(u2_raw)
+    u1_c = u1_raw[finite_mask]
+    u2_c = u2_raw[finite_mask]
+    n = len(u1_c)
+    if n < 10:
+        return 0.0, 0.0, 0.0
 
     # Perfect correlation identity
     if np.allclose(u1_c, u2_c):
@@ -130,6 +142,10 @@ def compute_lower_tail_dependence_matrix(
     Returns:
         Symmetric N x N DataFrame with diagonal = 1.0 and values in [0.0, 1.0].
     """
+    valid_methods = {"hybrid", "empirical", "clayton"}
+    if method not in valid_methods:
+        raise ValueError(f"Unknown method '{method}'. Must be one of {sorted(valid_methods)}.")
+
     tickers = list(returns_df.columns)
     p = len(tickers)
     mat = np.eye(p, dtype=float)
@@ -137,23 +153,26 @@ def compute_lower_tail_dependence_matrix(
     if p < 2 or len(returns_df) < 10:
         return pd.DataFrame(mat, index=tickers, columns=tickers)
 
-    # Compute empirical PIT for each asset
-    u_dict = {col: compute_empirical_pit(returns_df[col].values) for col in tickers}
+    # Sanitize returns and align each pair on shared finite dates before PIT ranking
+    clean_df = returns_df.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
 
     for i in range(p):
         for j in range(i + 1, p):
-            u_i = u_dict[tickers[i]]
-            u_j = u_dict[tickers[j]]
-            hyb, emp, cla = calculate_bivariate_lower_tail_dependence(
-                u_i, u_j, threshold=threshold
-            )
-
-            if method == "empirical":
-                val = emp
-            elif method == "clayton":
-                val = cla
+            pair = clean_df[[tickers[i], tickers[j]]].dropna()
+            if len(pair) < 10:
+                val = 0.0
             else:
-                val = hyb
+                u_i = compute_empirical_pit(pair.iloc[:, 0].to_numpy(dtype=float))
+                u_j = compute_empirical_pit(pair.iloc[:, 1].to_numpy(dtype=float))
+                hyb, emp, cla = calculate_bivariate_lower_tail_dependence(
+                    u_i, u_j, threshold=threshold
+                )
+                if method == "empirical":
+                    val = emp
+                elif method == "clayton":
+                    val = cla
+                else:
+                    val = hyb
 
             mat[i, j] = val
             mat[j, i] = val
