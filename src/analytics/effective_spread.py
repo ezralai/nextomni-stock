@@ -17,17 +17,16 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
-from pathlib import Path
+from numbers import Integral
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
 
 from src.features.microstructure import compute_corwin_schultz_spread
-from src.security.validators import assert_finite_number, validate_ticker
+from src.security.validators import validate_ticker
 from src.security.audit import compute_receipt_hmac
 
 
@@ -85,6 +84,7 @@ def compute_roll_serial_covariance(price_changes: np.ndarray) -> float:
         gamma_1 = (1 / (M - 1)) * sum_{t=2}^M (Delta P_t - mean(Delta P)) * (Delta P_{t-1} - mean(Delta P))
     """
     dp = np.asarray(price_changes, dtype=float)
+    dp = dp[np.isfinite(dp)]
     if len(dp) < 2:
         return 0.0
 
@@ -113,6 +113,7 @@ def compute_roll_effective_spread(
         Tuple of (roll_spread_dollars, roll_spread_pct, signed_roll_spread_pct, has_positive_autocovariance).
     """
     p = np.asarray(prices, dtype=float)
+    p = p[np.isfinite(p) & (p > 0)]
     if len(p) < 3:
         return 0.0, 0.0, 0.0, False
 
@@ -163,14 +164,13 @@ def evaluate_effective_spread_profile(
         EffectiveSpreadReceipt with granular microstructure diagnostics.
     """
     clean_ticker = validate_ticker(ticker)
-    assert_finite_number(window, "window")
-    if window < 10:
-        raise ValueError(f"Lookback window must be at least 10 sessions, got {window}")
+    if isinstance(window, bool) or not isinstance(window, Integral) or int(window) < 10:
+        raise ValueError(f"Lookback window must be at least 10 sessions (integer), got {window}")
+    window = int(window)
 
-    if isinstance(prices, pd.Series):
-        s_prices = prices.dropna().astype(float)
-    else:
-        s_prices = pd.Series(prices).dropna().astype(float)
+    raw_s = prices if isinstance(prices, pd.Series) else pd.Series(prices)
+    s_prices = pd.to_numeric(raw_s, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    s_prices = s_prices[s_prices > 0].dropna()
 
     if len(s_prices) < window + 1:
         raise ValueError(
@@ -188,12 +188,23 @@ def evaluate_effective_spread_profile(
     # Corwin-Schultz (2012) High-Low Spread
     cs_spread_pct = 0.0
     if high is not None and low is not None:
-        s_high = pd.Series(high).dropna().astype(float).iloc[-window:]
-        s_low = pd.Series(low).dropna().astype(float).iloc[-window:]
+        s_high = (
+            pd.to_numeric(pd.Series(high), errors="coerce")
+            .astype(float)
+            .replace([np.inf, -np.inf], np.nan)
+        )
+        s_high = s_high[s_high > 0].dropna().iloc[-window:]
+        s_low = (
+            pd.to_numeric(pd.Series(low), errors="coerce")
+            .astype(float)
+            .replace([np.inf, -np.inf], np.nan)
+        )
+        s_low = s_low[s_low > 0].dropna().iloc[-window:]
         if len(s_high) >= 2 and len(s_low) >= 2:
             cs_series = compute_corwin_schultz_spread(s_high, s_low, window=min(window, len(s_high)))
             if not cs_series.empty:
-                cs_spread_pct = float(cs_series.iloc[-1]) * 100.0
+                raw_cs = float(cs_series.iloc[-1]) * 100.0
+                cs_spread_pct = raw_cs if math.isfinite(raw_cs) and raw_cs >= 0.0 else 0.0
 
     # Composite Round-Trip Inferred Friction in Basis Points (1% = 100 bps)
     # If Corwin-Schultz is available, average with Roll; otherwise use Roll

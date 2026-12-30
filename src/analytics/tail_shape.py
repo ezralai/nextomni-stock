@@ -13,19 +13,16 @@ References:
     The Statistician, 33(4), 391-399.
 """
 
-import hashlib
 import hmac
-import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from numbers import Integral
+from typing import Any, Dict
 
 import numpy as np
 import pandas as pd
 
-from src.data.db import get_observations
-from src.security.validators import assert_finite_number, validate_ticker
+from src.security.validators import validate_ticker
 from src.security.audit import compute_receipt_hmac
 
 
@@ -175,15 +172,22 @@ def evaluate_tail_shape_profile(
         TailShapeReceipt with complete diagnostics and cryptographic proof.
     """
     valid_ticker = validate_ticker(ticker.strip().upper())
-    window = max(30, min(window, 504))
+    if isinstance(window, bool) or not isinstance(window, Integral) or int(window) < 1:
+        raise ValueError(f"window must be an integer >= 1, got {window}")
+    window = max(30, min(int(window), 504))
 
-    p_clean = prices.dropna().astype(float)
+    p_clean = (
+        pd.to_numeric(prices, errors="coerce")
+        .astype(float)
+        .replace([np.inf, -np.inf], np.nan)
+    )
+    p_clean = p_clean[p_clean > 0].dropna()
     if len(p_clean) < 30:
         raise ValueError(f"Insufficient price history for {valid_ticker} (minimum 30 required).")
 
     # Use window tail
     p_tail = p_clean.iloc[-window:]
-    returns = p_tail.pct_change().dropna().values
+    returns = p_tail.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna().values
     sample_size = len(returns)
 
     # 1. Moors Kurtosis
