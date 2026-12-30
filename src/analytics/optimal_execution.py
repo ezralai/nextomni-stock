@@ -13,9 +13,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -110,19 +110,22 @@ def estimate_market_impact_parameters(
     Returns:
         Tuple of (daily_vol_pct, adv_shares, gamma, eta).
     """
-    p_arr = np.asarray(prices, dtype=float)
-    v_arr = np.asarray(volumes, dtype=float)
+    p_raw = np.asarray(prices, dtype=float)
+    v_raw = np.asarray(volumes, dtype=float)
+    p_arr = p_raw[np.isfinite(p_raw) & (p_raw > 0.0)]
+    v_arr = v_raw[np.isfinite(v_raw) & (v_raw >= 0.0)]
 
     if len(p_arr) < 10:
         raise ValueError(f"Insufficient history ({len(p_arr)}), need at least 10 observations")
 
-    ret = np.diff(np.log(np.maximum(1e-8, p_arr)))
-    daily_vol = float(np.std(ret, ddof=1))
+    ret = np.diff(np.log(p_arr))
+    raw_vol = float(np.std(ret, ddof=1)) if len(ret) > 1 else 0.015
+    daily_vol = raw_vol if math.isfinite(raw_vol) else 0.015
     daily_vol = max(0.002, min(0.15, daily_vol))  # Safe bound: 0.2% to 15% daily vol
 
     s0 = float(p_arr[-1])
-    adv = float(np.median(v_arr[-min(len(v_arr), 30):]))
-    adv = max(10_000.0, adv)
+    raw_adv = float(np.median(v_arr[-min(len(v_arr), 30):])) if len(v_arr) > 0 else 10_000.0
+    adv = max(10_000.0, raw_adv if math.isfinite(raw_adv) else 10_000.0)
 
     # Permanent price impact per share ($/share)
     # Price moves approximately 10% of daily volatility for 10% of ADV
@@ -162,12 +165,19 @@ def compute_almgren_chriss_trajectory(
         Tuple of:
             (schedule, kappa, half_life, e_perm, e_temp, e_total, var_shortfall)
     """
-    if execution_days < 1:
+    if isinstance(execution_days, bool) or not isinstance(execution_days, Integral) or int(execution_days) < 1:
         raise ValueError(f"Execution days must be at least 1, got {execution_days}")
+    assert_finite_number(target_shares, "target_shares")
+    assert_finite_number(initial_price, "initial_price")
+    assert_finite_number(daily_volatility_pct, "daily_volatility_pct")
+    assert_finite_number(daily_volume, "daily_volume")
+    assert_finite_number(risk_aversion_lambda, "risk_aversion_lambda")
     if abs(target_shares) < 1e-6:
         raise ValueError("Target shares must be non-zero")
     if initial_price <= 0.0:
         raise ValueError(f"Initial price must be strictly positive, got {initial_price}")
+    if daily_volatility_pct < 0.0:
+        raise ValueError(f"Daily volatility must be non-negative, got {daily_volatility_pct}")
     if risk_aversion_lambda < 0.0:
         raise ValueError(f"Risk aversion lambda must be non-negative, got {risk_aversion_lambda}")
 
@@ -276,6 +286,10 @@ def evaluate_execution_frontier(
 
     Returns a list of points containing (lambda, expected_shortfall, shortfall_std_dev, half_life).
     """
+    if isinstance(num_points, bool) or not isinstance(num_points, Integral) or int(num_points) < 2:
+        raise ValueError(f"num_points must be an integer >= 2, got {num_points}")
+    num_points = int(num_points)
+
     frontier = []
     # Grid of lambda from 0 (TWAP / risk-neutral) to 1e-4 (highly risk averse)
     lambdas = [0.0] + list(np.logspace(-7, -4, num_points - 1))
@@ -329,8 +343,9 @@ def evaluate_optimal_execution_plan(
 
     if abs(target_shares) < 1.0:
         raise ValueError(f"Target shares must be at least 1, got {target_shares}")
-    if execution_days < 1 or execution_days > 60:
+    if isinstance(execution_days, bool) or not isinstance(execution_days, Integral) or int(execution_days) < 1 or int(execution_days) > 60:
         raise ValueError(f"Execution days must be between 1 and 60, got {execution_days}")
+    execution_days = int(execution_days)
     if risk_aversion_lambda < 0.0:
         raise ValueError(f"Risk aversion lambda must be >= 0, got {risk_aversion_lambda}")
 
@@ -339,14 +354,21 @@ def evaluate_optimal_execution_plan(
         df_obs = db.get_observations(clean_ticker, db_path=db_path)
         if df_obs.empty or len(df_obs) < 10:
             raise ValueError(f"Insufficient historical observations for {clean_ticker} in database")
+        if "session_date" in df_obs.columns:
+            df_obs = df_obs.sort_values("session_date").reset_index(drop=True)
         p_col = "adj_close" if "adj_close" in df_obs.columns else "close"
         v_col = "volume"
         prices = df_obs[p_col].astype(float)
         volumes = df_obs[v_col].astype(float)
 
+    clean_prices = pd.to_numeric(prices, errors="coerce").astype(float).replace([np.inf, -np.inf], np.nan)
+    clean_prices = clean_prices[clean_prices > 0.0].dropna()
+    if len(clean_prices) < 10:
+        raise ValueError(f"Insufficient finite positive prices for {clean_ticker} (need at least 10)")
+
     # Estimate empirical volatility and market impact parameters
-    daily_vol_pct, adv, gamma, eta = estimate_market_impact_parameters(prices, volumes)
-    s0 = float(prices.iloc[-1])
+    daily_vol_pct, adv, gamma, eta = estimate_market_impact_parameters(clean_prices, volumes)
+    s0 = float(clean_prices.iloc[-1])
     tot_value = abs(float(target_shares)) * s0
 
     # Compute optimal execution trajectory
