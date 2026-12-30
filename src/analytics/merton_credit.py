@@ -24,9 +24,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -90,6 +90,31 @@ class MertonCreditReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
+def _validate_int(value: Any, name: str, min_value: int) -> int:
+    _validate_real(value, name)
+    if not isinstance(value, numbers.Integral) or isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {value!r}")
+    int_val = int(value)
+    if int_val < min_value:
+        raise ValueError(f"{name} must be at least {min_value}, got {int_val}")
+    return int_val
+
+
+def _clean_positive_prices(prices: Union[pd.Series, np.ndarray, List[float]]) -> pd.Series:
+    s = prices.copy() if isinstance(prices, pd.Series) else pd.Series(prices)
+    s = pd.to_numeric(s, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    s = s[s > 0.0]
+    if isinstance(s.index, pd.DatetimeIndex) and not s.index.is_monotonic_increasing:
+        s = s.sort_index()
+    return s.astype(float)
+
+
 def classify_merton_distress_regime(distance_to_default: float) -> str:
     """Classify structural financial distress tier according to KMV / Moody's standards.
 
@@ -100,13 +125,14 @@ def classify_merton_distress_regime(distance_to_default: float) -> str:
         1.0 <= DD < 2.0: HIGH_DISTRESS_RISK (CCC/CC equivalent, default prob 2.28% - 15.87%)
         DD < 1.0: CRITICAL_DEFAULT_IMMINENT (C/D equivalent, default prob > 15.87%)
     """
-    if distance_to_default >= 4.0:
+    dd = _validate_real(distance_to_default, "distance_to_default")
+    if dd >= 4.0:
         return "PRIME_SOLVENT"
-    elif distance_to_default >= 3.0:
+    elif dd >= 3.0:
         return "INVESTMENT_GRADE"
-    elif distance_to_default >= 2.0:
+    elif dd >= 2.0:
         return "SPECULATIVE_MODERATE"
-    elif distance_to_default >= 1.0:
+    elif dd >= 1.0:
         return "HIGH_DISTRESS_RISK"
     else:
         return "CRITICAL_DEFAULT_IMMINENT"
@@ -145,18 +171,27 @@ def solve_merton_model(
             leverage_ratio_pct (D / V_A in %)
             distress_regime (str)
     """
-    assert_finite_number(equity_value, "equity_value")
-    assert_finite_number(equity_volatility, "equity_volatility")
-    assert_finite_number(debt_value, "debt_value")
-    assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
-    assert_finite_number(horizon_years, "horizon_years")
+    e_in = _validate_real(equity_value, "equity_value")
+    sig_in = _validate_real(equity_volatility, "equity_volatility")
+    d_in = _validate_real(debt_value, "debt_value")
+    r_in = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
+    t_in = _validate_real(horizon_years, "horizon_years")
 
-    if horizon_years <= 0:
+    if asset_drift is not None:
+        drift_in: Optional[float] = _validate_real(asset_drift, "asset_drift")
+    else:
+        drift_in = None
+
+    if t_in <= 0:
         raise ValueError(f"horizon_years must be strictly positive, got {horizon_years}")
+    if d_in < 0:
+        raise ValueError(f"debt_value must be non-negative, got {debt_value}")
+    if sig_in < 0:
+        raise ValueError(f"equity_volatility must be non-negative, got {equity_volatility}")
 
     # Guard against invalid or insolvent equity
-    if equity_value <= 0:
-        v_a = max(0.0, float(equity_value + debt_value))
+    if e_in <= 0:
+        v_a = max(0.0, float(e_in + d_in))
         return (
             v_a,
             0.0,
@@ -169,9 +204,9 @@ def solve_merton_model(
         )
 
     # Edge case: Zero debt (all-equity financed firm)
-    if debt_value <= 0:
-        v_a = float(equity_value)
-        sigma_a = float(max(1e-4, equity_volatility))
+    if d_in == 0:
+        v_a = float(e_in)
+        sigma_a = float(max(1e-4, sig_in))
         return (
             v_a,
             sigma_a,
@@ -183,13 +218,13 @@ def solve_merton_model(
             "PRIME_SOLVENT",
         )
 
-    e_val = float(equity_value)
-    d_val = float(debt_value)
-    sig_e = float(max(1e-4, equity_volatility))
-    r = float(risk_free_rate_ann)
-    t = float(horizon_years)
+    e_val = float(e_in)
+    d_val = float(d_in)
+    sig_e = float(max(1e-4, sig_in))
+    r = float(r_in)
+    t = float(t_in)
     sqrt_t = math.sqrt(t)
-    drift = float(asset_drift) if asset_drift is not None else r
+    drift = float(drift_in) if drift_in is not None else r
 
     # Non-linear residual system normalized by initial scales
     def residuals(params: np.ndarray) -> List[float]:
@@ -232,7 +267,7 @@ def solve_merton_model(
         max_nfev=2000,
     )
 
-    if opt_res.success:
+    if opt_res.success and np.all(np.isfinite(opt_res.x)):
         v_sol, sig_a_sol = opt_res.x
     else:
         # Fallback to robust scalar iteration if multi-dimensional solver terminates early
@@ -300,21 +335,33 @@ def compute_rolling_distance_to_default(
     Returns:
         DataFrame indexed by date or session with rolling V_A, sigma_A, DD, and pi_default.
     """
-    s_p = pd.Series(prices, dtype=float).dropna()
-    if len(s_p) < lookback_window:
+    d_in = _validate_real(debt_value, "debt_value")
+    if d_in < 0:
+        raise ValueError(f"debt_value must be non-negative, got {debt_value}")
+    shares_in = _validate_real(shares_outstanding, "shares_outstanding")
+    if shares_in <= 0:
+        raise ValueError(f"shares_outstanding must be strictly positive, got {shares_outstanding}")
+    r_in = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
+    t_in = _validate_real(horizon_years, "horizon_years")
+    if t_in <= 0:
+        raise ValueError(f"horizon_years must be strictly positive, got {horizon_years}")
+    window = _validate_int(lookback_window, "lookback_window", min_value=2)
+
+    s_p = _clean_positive_prices(prices)
+    if len(s_p) <= window:
         raise ValueError(
-            f"Insufficient price observations ({len(s_p)}) for rolling window ({lookback_window})"
+            f"Insufficient price observations ({len(s_p)}) for rolling window ({window})"
         )
 
-    returns = s_p.pct_change().dropna()
-    rolling_vol = returns.rolling(window=lookback_window).std(ddof=1) * math.sqrt(252.0)
+    returns = s_p.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+    rolling_vol = returns.rolling(window=window).std(ddof=1) * math.sqrt(252.0)
 
     records: List[Dict[str, Any]] = []
-    idx_list = s_p.index[lookback_window:]
+    idx_list = s_p.index[window:]
 
     for idx in idx_list:
         p_t = float(s_p.loc[idx])
-        e_t = p_t * float(shares_outstanding)
+        e_t = p_t * shares_in
         sig_e = float(rolling_vol.loc[idx])
 
         if np.isnan(sig_e) or sig_e < 1e-4:
@@ -323,9 +370,9 @@ def compute_rolling_distance_to_default(
         v_a, sig_a, dd, rn_dd, pi_def, spread_bps, lev_pct, regime = solve_merton_model(
             equity_value=e_t,
             equity_volatility=sig_e,
-            debt_value=debt_value,
-            risk_free_rate_ann=risk_free_rate_ann,
-            horizon_years=horizon_years,
+            debt_value=d_in,
+            risk_free_rate_ann=r_in,
+            horizon_years=t_in,
         )
 
         records.append({
@@ -379,9 +426,20 @@ def evaluate_merton_credit_profile(
         MertonCreditReceipt with cryptographic HMAC-SHA256 signature and tamper verification.
     """
     clean_ticker = validate_ticker(ticker)
-    assert_finite_number(debt_value, "debt_value")
-    assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
-    assert_finite_number(horizon_years, "horizon_years")
+    d_in = _validate_real(debt_value, "debt_value")
+    if d_in < 0:
+        raise ValueError(f"debt_value must be non-negative, got {debt_value}")
+    r_in = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
+    t_in = _validate_real(horizon_years, "horizon_years")
+    if t_in <= 0:
+        raise ValueError(f"horizon_years must be strictly positive, got {horizon_years}")
+    window_cfg = _validate_int(lookback_window, "lookback_window", min_value=2)
+
+    shares_in: Optional[float] = None
+    if shares_outstanding is not None:
+        shares_in = _validate_real(shares_outstanding, "shares_outstanding")
+        if shares_in <= 0:
+            raise ValueError(f"shares_outstanding must be strictly positive, got {shares_outstanding}")
 
     # 1. Resolve Equity Volatility and Equity Value
     e_val: float
@@ -394,20 +452,24 @@ def evaluate_merton_credit_profile(
             raise ValueError(
                 f"Insufficient observation history for {clean_ticker}. Synchronize ticker first."
             )
+        if "session_date" in df_obs.columns:
+            df_obs = df_obs.sort_values("session_date").drop_duplicates(subset=["session_date"])
         col = "adj_close" if "adj_close" in df_obs.columns else "close"
-        s_prices = df_obs[col].dropna().astype(float)
+        s_prices = _clean_positive_prices(df_obs[col])
     elif asset_prices is not None:
-        s_prices = pd.Series(asset_prices, dtype=float).dropna()
+        s_prices = _clean_positive_prices(asset_prices)
     else:
         s_prices = pd.Series([], dtype=float)
 
     # Derive Equity Volatility
     if equity_volatility is not None:
-        assert_finite_number(equity_volatility, "equity_volatility")
-        sig_e = float(max(1e-4, equity_volatility))
+        sig_raw = _validate_real(equity_volatility, "equity_volatility")
+        if sig_raw < 0:
+            raise ValueError(f"equity_volatility must be non-negative, got {equity_volatility}")
+        sig_e = float(max(1e-4, sig_raw))
     elif len(s_prices) >= 15:
-        rets = s_prices.pct_change().dropna()
-        window = min(lookback_window, len(rets))
+        rets = s_prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+        window = min(window_cfg, len(rets))
         sig_e = float(rets.iloc[-window:].std(ddof=1) * math.sqrt(252.0))
         if np.isnan(sig_e) or sig_e < 1e-4:
             sig_e = 0.25
@@ -416,11 +478,10 @@ def evaluate_merton_credit_profile(
 
     # Derive Equity Market Cap
     if equity_value is not None:
-        assert_finite_number(equity_value, "equity_value")
-        e_val = float(equity_value)
-    elif len(s_prices) > 0 and shares_outstanding is not None and shares_outstanding > 0:
+        e_val = _validate_real(equity_value, "equity_value")
+    elif len(s_prices) > 0 and shares_in is not None:
         spot_price = float(s_prices.iloc[-1])
-        e_val = spot_price * float(shares_outstanding)
+        e_val = spot_price * shares_in
     elif len(s_prices) > 0:
         # Default shares proxy (1 Billion shares) if not supplied
         spot_price = float(s_prices.iloc[-1])
@@ -441,9 +502,9 @@ def evaluate_merton_credit_profile(
     ) = solve_merton_model(
         equity_value=e_val,
         equity_volatility=sig_e,
-        debt_value=debt_value,
-        risk_free_rate_ann=risk_free_rate_ann,
-        horizon_years=horizon_years,
+        debt_value=d_in,
+        risk_free_rate_ann=r_in,
+        horizon_years=t_in,
     )
 
     # 3. Formulate Summary

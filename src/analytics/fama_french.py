@@ -21,9 +21,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -107,6 +107,31 @@ def _approx_norm_cdf(z: float) -> float:
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
+def _validate_int(value: Any, name: str, min_value: int) -> int:
+    _validate_real(value, name)
+    if not isinstance(value, numbers.Integral) or isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {value!r}")
+    int_val = int(value)
+    if int_val < min_value:
+        raise ValueError(f"{name} must be at least {min_value}, got {int_val}")
+    return int_val
+
+
+def _clean_positive_price_series(prices: Union[pd.Series, np.ndarray, List[float]]) -> pd.Series:
+    s = prices.copy() if isinstance(prices, pd.Series) else pd.Series(prices)
+    s = pd.to_numeric(s, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    s = s[s > 0.0]
+    if isinstance(s.index, pd.DatetimeIndex) and not s.index.is_monotonic_increasing:
+        s = s.sort_index()
+    return s.astype(float)
+
+
 def construct_synthetic_factor_proxies(
     market_returns: np.ndarray,
     seed: int = 42,
@@ -123,17 +148,21 @@ def construct_synthetic_factor_proxies(
     Returns:
         DataFrame containing columns: [MKT, SMB, HML, UMD].
     """
-    n = len(market_returns)
+    clean_seed = _validate_int(seed, "seed", min_value=0)
     rm = np.asarray(market_returns, dtype=float)
+    if rm.ndim != 1 or len(rm) == 0:
+        raise ValueError("market_returns must be a non-empty 1-D array")
+    if not np.all(np.isfinite(rm)):
+        raise ValueError("market_returns must contain only finite values")
+    n = len(rm)
 
     # Offset seed to prevent identical PRNG stream collision with market_returns generator
-    rng = np.random.RandomState(seed + 88888)
+    rng = np.random.RandomState((clean_seed + 88888) % (2**32))
     e1 = rng.normal(0.0, 0.006, n)
     e2 = rng.normal(0.0, 0.007, n)
     e3 = rng.normal(0.0, 0.008, n)
 
-
-    var_m = float(np.var(rm, ddof=1))
+    var_m = float(np.var(rm, ddof=1)) if n > 1 else 0.0
     safe_var_m = max(1e-10, var_m)
 
     # Gram-Schmidt orthogonalization: ensure factors are zero-beta / market-neutral
@@ -179,24 +208,48 @@ def evaluate_fama_french_carhart_attribution(
              loadings_dict, r_squared, r_sq_adj,
              total_vol_ann, sys_vol_ann, idio_vol_ann)
     """
+    rf_ann = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
     ri = np.asarray(asset_returns, dtype=float)
     rm = np.asarray(market_returns, dtype=float)
+    n_raw = len(ri)
+
+    if n_raw != len(rm):
+        raise ValueError(f"Length mismatch: asset ({n_raw}) vs market ({len(rm)})")
+
+    finite_mask = np.isfinite(ri) & np.isfinite(rm)
+    use_external_factors = (
+        factor_df is not None and not factor_df.empty and len(factor_df) == n_raw
+    )
+    if use_external_factors:
+        required_cols = {"SMB", "HML", "UMD"}
+        missing_cols = required_cols - set(factor_df.columns)
+        if missing_cols:
+            raise ValueError(f"factor_df missing required columns: {sorted(missing_cols)}")
+        smb_raw = pd.to_numeric(factor_df["SMB"], errors="coerce").to_numpy(dtype=float)
+        hml_raw = pd.to_numeric(factor_df["HML"], errors="coerce").to_numpy(dtype=float)
+        umd_raw = pd.to_numeric(factor_df["UMD"], errors="coerce").to_numpy(dtype=float)
+        finite_mask &= np.isfinite(smb_raw) & np.isfinite(hml_raw) & np.isfinite(umd_raw)
+
+    ri = ri[finite_mask]
+    rm = rm[finite_mask]
     n = len(ri)
 
-    if n != len(rm):
-        raise ValueError(f"Length mismatch: asset ({n}) vs market ({len(rm)})")
     if n < 15:
         raise ValueError(f"Insufficient observations ({n}), need at least 15 for 4-factor attribution")
 
-    rf_daily = (risk_free_rate_ann / 252.0)
+    rf_daily = rf_ann / 252.0
     y = ri - rf_daily
     mkt_excess = rm - rf_daily
 
-    if factor_df is None or factor_df.empty or len(factor_df) != n:
+    if not use_external_factors:
         factors = construct_synthetic_factor_proxies(rm)
     else:
-        factors = factor_df.copy()
-        factors["MKT"] = mkt_excess
+        factors = pd.DataFrame({
+            "MKT": mkt_excess,
+            "SMB": smb_raw[finite_mask],
+            "HML": hml_raw[finite_mask],
+            "UMD": umd_raw[finite_mask],
+        })
 
     # Design matrix X: [Intercept, MKT, SMB, HML, UMD]
     x_intercept = np.ones(n)
@@ -313,13 +366,17 @@ def evaluate_fama_french_profile(
     """
     clean_ticker = validate_ticker(ticker)
     clean_bench = validate_ticker(benchmark_ticker)
-    assert_finite_number(lookback_window, "lookback_window")
-    assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
+    _validate_real(lookback_window, "lookback_window")
+    if not isinstance(lookback_window, numbers.Integral) or isinstance(lookback_window, bool):
+        raise ValueError(f"lookback_window must be an integer, got {lookback_window!r}")
+    lookback_window = int(lookback_window)
+    rf_ann = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
 
     if lookback_window < 20:
         raise ValueError(f"Lookback window must be at least 20 sessions, got {lookback_window}")
 
-    asset_ret = asset_prices.dropna().astype(float).pct_change().dropna()
+    clean_asset_prices = _clean_positive_price_series(asset_prices)
+    asset_ret = clean_asset_prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
     if len(asset_ret) < lookback_window:
         raise ValueError(
             f"Insufficient return history for {clean_ticker}: got {len(asset_ret)}, need at least {lookback_window}"
@@ -327,16 +384,30 @@ def evaluate_fama_french_profile(
 
     # Benchmark returns
     if benchmark_prices is not None and not benchmark_prices.empty:
-        bench_ret = benchmark_prices.dropna().astype(float).pct_change().dropna()
+        clean_bench_prices = _clean_positive_price_series(benchmark_prices)
+        bench_ret = clean_bench_prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
     else:
         df_bench = db.get_observations(clean_bench, db_path=db_path)
         if not df_bench.empty and len(df_bench) >= lookback_window:
             p_col = "adj_close" if "adj_close" in df_bench.columns else "close"
-            clean_b = df_bench.sort_values("session_date").drop_duplicates(subset=["session_date"])
-            bench_ret = clean_b[p_col].astype(float).pct_change().dropna()
-            bench_ret.index = clean_b["session_date"].iloc[1:]
+            if "session_date" in df_bench.columns:
+                clean_b = df_bench.sort_values("session_date").drop_duplicates(subset=["session_date"])
+                bench_series = pd.Series(
+                    pd.to_numeric(clean_b[p_col], errors="coerce").to_numpy(dtype=float),
+                    index=clean_b["session_date"].values,
+                )
+            else:
+                bench_series = pd.to_numeric(df_bench[p_col], errors="coerce")
+            bench_series = bench_series.replace([np.inf, -np.inf], np.nan).dropna()
+            bench_series = bench_series[bench_series > 0.0]
+            bench_ret = bench_series.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
         else:
             bench_ret = asset_ret.copy()
+
+    if len(bench_ret) < lookback_window:
+        raise ValueError(
+            f"Insufficient benchmark return history for {clean_bench}: got {len(bench_ret)}, need at least {lookback_window}"
+        )
 
     # Align dates
     if (
@@ -365,7 +436,6 @@ def evaluate_fama_french_profile(
             "bench": bench_ret.tail(lookback_window).values,
         })
 
-
     ri = sample_df["asset"].values
     rm = sample_df["bench"].values
 
@@ -383,7 +453,7 @@ def evaluate_fama_french_profile(
     ) = evaluate_fama_french_carhart_attribution(
         asset_returns=ri,
         market_returns=rm,
-        risk_free_rate_ann=risk_free_rate_ann,
+        risk_free_rate_ann=rf_ann,
     )
 
     mkt_b = loadings["Market (MKT-RF)"].beta
