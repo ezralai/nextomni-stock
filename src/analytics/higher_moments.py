@@ -23,9 +23,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -89,6 +89,31 @@ class HigherMomentsReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
+def _validate_int(value: Any, name: str, min_value: int = 1) -> int:
+    _validate_real(value, name)
+    if not isinstance(value, numbers.Integral) or isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {value!r}")
+    int_val = int(value)
+    if int_val < min_value:
+        raise ValueError(f"{name} must be at least {min_value}, got {int_val}")
+    return int_val
+
+
+def _clean_positive_prices(prices: Union[pd.Series, np.ndarray, List[float]]) -> pd.Series:
+    s = prices.copy() if isinstance(prices, pd.Series) else pd.Series(prices)
+    s = pd.to_numeric(s, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    s = s[s > 0.0]
+    if isinstance(s.index, pd.DatetimeIndex) and not s.index.is_monotonic_increasing:
+        s = s.sort_index()
+    return s.astype(float)
+
+
 def compute_standardized_comoments(
     asset_returns: np.ndarray,
     market_returns: np.ndarray,
@@ -114,10 +139,13 @@ def compute_standardized_comoments(
     """
     ri = np.asarray(asset_returns, dtype=float)
     rm = np.asarray(market_returns, dtype=float)
-    n = len(ri)
+    if len(ri) != len(rm):
+        raise ValueError(f"Length mismatch: asset ({len(ri)}) vs market ({len(rm)})")
 
-    if n != len(rm):
-        raise ValueError(f"Length mismatch: asset ({n}) vs market ({len(rm)})")
+    valid = np.isfinite(ri) & np.isfinite(rm)
+    ri = ri[valid]
+    rm = rm[valid]
+    n = len(ri)
     if n < 15:
         raise ValueError(f"Insufficient observations ({n}), need at least 15 for higher moments")
 
@@ -165,11 +193,20 @@ def estimate_four_moment_capm_regression(
             (alpha_ann_pct, beta_M, gamma_SKS, t_stat_sks, p_val_sks,
              delta_CKT, t_stat_ckt, p_val_ckt, r_squared)
     """
+    rf_ann = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
     ri = np.asarray(asset_returns, dtype=float)
     rm = np.asarray(market_returns, dtype=float)
-    n = len(ri)
+    if len(ri) != len(rm):
+        raise ValueError(f"Length mismatch: asset ({len(ri)}) vs market ({len(rm)})")
 
-    rf_daily = risk_free_rate_ann / 252.0
+    valid = np.isfinite(ri) & np.isfinite(rm)
+    ri = ri[valid]
+    rm = rm[valid]
+    n = len(ri)
+    if n < 5:
+        raise ValueError(f"Insufficient finite observations ({n}) for 4-moment CAPM; need at least 5")
+
+    rf_daily = rf_ann / 252.0
     y = ri - rf_daily
     mkt_excess = rm - rf_daily
 
@@ -255,14 +292,17 @@ def classify_higher_moment_risk_regime(
     Returns:
         Tuple of (risk_regime, expected_coskewness_premium_pct).
     """
-    # Negative co-skewness commands positive risk premium: Premium = -beta_SKS * 3.6%
-    expected_premium = float(round(-coskewness_beta * 3.60, 2))
+    sks = _validate_real(coskewness_beta, "coskewness_beta")
+    ckt = _validate_real(cokurtosis_beta, "cokurtosis_beta")
 
-    if coskewness_beta < -0.25 and cokurtosis_beta > 1.20:
+    # Negative co-skewness commands positive risk premium: Premium = -beta_SKS * 3.6%
+    expected_premium = float(round(-sks * 3.60, 2))
+
+    if sks < -0.25 and ckt > 1.20:
         regime = "SEVERE_CRASH_VULNERABILITY"
-    elif coskewness_beta > 0.20:
+    elif sks > 0.20:
         regime = "ASYMMETRIC_TURBULENCE_HEDGE"
-    elif coskewness_beta < -0.15:
+    elif sks < -0.15:
         regime = "ELEVATED_CO_VOLATILITY_RISK"
     else:
         regime = "NEUTRAL_GAUSSIAN_PROFILE"
@@ -295,10 +335,10 @@ def evaluate_higher_moments_profile(
     """
     clean_ticker = validate_ticker(ticker)
     clean_bench = validate_ticker(benchmark_ticker)
-    assert_finite_number(lookback_window, "lookback_window")
-    assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
+    lookback_int = _validate_int(lookback_window, "lookback_window", min_value=16)
+    rf_ann = _validate_real(risk_free_rate_ann, "risk_free_rate_ann")
 
-    s_asset = pd.Series(asset_prices, dtype=float).dropna()
+    s_asset = _clean_positive_prices(asset_prices)
     if len(s_asset) < 20:
         raise ValueError(f"Insufficient asset price observations ({len(s_asset)}), need at least 20")
 
@@ -309,14 +349,16 @@ def evaluate_higher_moments_profile(
             raise ValueError(
                 f"Insufficient benchmark observations for {clean_bench}. Synchronize {clean_bench} first."
             )
+        if "session_date" in df_bench.columns:
+            df_bench = df_bench.sort_values("session_date").drop_duplicates(subset=["session_date"])
         col = "adj_close" if "adj_close" in df_bench.columns else "close"
-        s_bench = df_bench[col].dropna().astype(float)
+        s_bench = _clean_positive_prices(df_bench[col])
     else:
-        s_bench = pd.Series(benchmark_prices, dtype=float).dropna()
+        s_bench = _clean_positive_prices(benchmark_prices)
 
     # Align dates / index safely
-    r_asset = s_asset.pct_change().dropna()
-    r_bench = s_bench.pct_change().dropna()
+    r_asset = s_asset.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+    r_bench = s_bench.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
 
     if isinstance(r_asset.index, pd.DatetimeIndex) and isinstance(r_bench.index, pd.DatetimeIndex):
         aligned = pd.concat([r_asset, r_bench], axis=1, join="inner").dropna()
@@ -332,7 +374,7 @@ def evaluate_higher_moments_profile(
         raise ValueError(f"Insufficient aligned return observations ({total_sessions}), need at least 16")
 
     # Slice lookback window
-    window = min(lookback_window, total_sessions)
+    window = min(lookback_int, total_sessions)
     y_slice = y_ret[-window:]
     m_slice = m_ret[-window:]
 
@@ -353,7 +395,7 @@ def evaluate_higher_moments_profile(
     ) = estimate_four_moment_capm_regression(
         y_slice,
         m_slice,
-        risk_free_rate_ann=risk_free_rate_ann,
+        risk_free_rate_ann=rf_ann,
     )
 
     is_sks_sig = p_val_sks < 0.05

@@ -45,13 +45,14 @@ References:
     Financial Analysts Journal, 69(2), 57-82.
 """
 
+from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import hmac
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -112,6 +113,12 @@ class BeneishMScoreReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
 def classify_beneish_regime(m_score: float) -> str:
     """Classify corporate financial statements into Beneish forensic accounting regimes.
 
@@ -123,9 +130,10 @@ def classify_beneish_regime(m_score: float) -> str:
         MODERATE_ACCOUNTING_CONCERN: -2.22 < M <= -1.78.
             Borderline accounting practices warranting forensic scrutiny.
     """
-    if m_score > -1.78:
+    score = _validate_real(m_score, "m_score")
+    if score > -1.78:
         return "HIGH_MANIPULATION_RISK"
-    elif m_score <= -2.22:
+    elif score <= -2.22:
         return "CLEAN_UNMANIPULATED_FINANCIALS"
     else:
         return "MODERATE_ACCOUNTING_CONCERN"
@@ -162,16 +170,21 @@ def calculate_beneish_mscore(
     Returns:
         BeneishMScoreReceipt with cryptographic HMAC-SHA256 signature.
     """
-    assert_finite_number(latest_price, "latest_price")
-    assert_finite_number(dsri, "dsri")
-    assert_finite_number(gmi, "gmi")
-    assert_finite_number(aqi, "aqi")
-    assert_finite_number(sgi, "sgi")
-    assert_finite_number(depi, "depi")
-    assert_finite_number(sgai, "sgai")
-    assert_finite_number(lvgi, "lvgi")
-    assert_finite_number(tata, "tata")
-    assert_finite_number(market_cap, "market_cap")
+    if not isinstance(ticker, str) or not ticker.strip():
+        raise ValueError("ticker must be a non-empty string")
+    clean_ticker = ticker.strip()
+    if any(ch in clean_ticker for ch in (";", "'", '"', "/", "\\", "\n", "\r", "\x00")) or " " in clean_ticker:
+        raise ValueError(f"Invalid ticker format '{ticker}'")
+    latest_price = _validate_real(latest_price, "latest_price")
+    dsri = _validate_real(dsri, "dsri")
+    gmi = _validate_real(gmi, "gmi")
+    aqi = _validate_real(aqi, "aqi")
+    sgi = _validate_real(sgi, "sgi")
+    depi = _validate_real(depi, "depi")
+    sgai = _validate_real(sgai, "sgai")
+    lvgi = _validate_real(lvgi, "lvgi")
+    tata = _validate_real(tata, "tata")
+    market_cap = _validate_real(market_cap, "market_cap")
 
     if latest_price <= 0:
         raise ValueError(f"Latest price must be strictly positive, got {latest_price}")
@@ -222,7 +235,7 @@ def calculate_beneish_mscore(
         expected_forensic_alpha_pct = -1.0
 
     summary = (
-        f"{ticker} Beneish Forensic Profile ({regime}): M-Score={m_score:.2f} (Cutoff: > -1.78), "
+        f"{clean_ticker} Beneish Forensic Profile ({regime}): M-Score={m_score:.2f} (Cutoff: > -1.78), "
         f"Fraud Probability={prob_manip:.1f}%, DSRI={c_dsri:.2f}, GMI={c_gmi:.2f}, AQI={c_aqi:.2f}, "
         f"SGI={c_sgi:.2f}, DEPI={c_depi:.2f}, TATA={c_tata:+.3f}, "
         f"Manipulator Red Flag={'YES' if is_manipulator_risk else 'NO'}, "
@@ -231,7 +244,7 @@ def calculate_beneish_mscore(
     )
 
     return BeneishMScoreReceipt(
-        ticker=ticker,
+        ticker=clean_ticker,
         latest_price=latest_price,
         dsri=c_dsri,
         gmi=c_gmi,
@@ -285,20 +298,24 @@ def evaluate_beneish_mscore_profile(
     prices: List[float] = []
 
     try:
-        conn = db.get_connection(db_path)
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT close_price FROM stock_observations
-            WHERE ticker = ?
-            ORDER BY observation_time ASC
-            """,
-            (clean_ticker,),
-        )
-        rows = cursor.fetchall()
-        if rows:
-            prices = [float(r[0]) for r in rows if r[0] is not None and float(r[0]) > 0]
-        conn.close()
+        with closing(db.get_connection(db_path)) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT close_price FROM stock_observations
+                WHERE ticker = ?
+                ORDER BY observation_time ASC
+                """,
+                (clean_ticker,),
+            )
+            rows = cursor.fetchall()
+            if rows:
+                for r in rows:
+                    if r[0] is None:
+                        continue
+                    val = float(r[0])
+                    if math.isfinite(val) and val > 0.0:
+                        prices.append(val)
     except Exception:
         prices = []
 
@@ -324,7 +341,7 @@ def evaluate_beneish_mscore_profile(
         if tata is None:
             tata = float(0.01 + (ann_vol - 25.0) * 0.001)
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 60)
         if dsri is None:
             dsri = 1.0 + (seed % 4) * 0.05
