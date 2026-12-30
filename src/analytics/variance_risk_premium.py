@@ -26,9 +26,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -92,6 +92,31 @@ class VarianceRiskPremiumReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
+def _validate_int(value: Any, name: str, min_value: int = 1) -> int:
+    _validate_real(value, name)
+    if not isinstance(value, numbers.Integral) or isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {value!r}")
+    int_val = int(value)
+    if int_val < min_value:
+        raise ValueError(f"{name} must be at least {min_value}, got {int_val}")
+    return int_val
+
+
+def _clean_positive_prices(prices: Union[pd.Series, np.ndarray, List[float]]) -> pd.Series:
+    s = prices.copy() if isinstance(prices, pd.Series) else pd.Series(prices)
+    s = pd.to_numeric(s, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    s = s[s > 0.0]
+    if isinstance(s.index, pd.DatetimeIndex) and not s.index.is_monotonic_increasing:
+        s = s.sort_index()
+    return s.astype(float)
+
+
 def classify_vrp_regime(variance_risk_premium: float, vol_spread: float) -> str:
     """Classify variance risk premium regime according to institutional hedging standards.
 
@@ -101,11 +126,13 @@ def classify_vrp_regime(variance_risk_premium: float, vol_spread: float) -> str:
         0.0 <= VRP < 0.5: COMPLACENT_UNDERPRICED_RISK
         VRP < 0.0: INVERTED_CRASH_TURBULENCE
     """
-    if variance_risk_premium < 0.0 or vol_spread < 0.0:
+    vrp = _validate_real(variance_risk_premium, "variance_risk_premium")
+    spread = _validate_real(vol_spread, "vol_spread")
+    if vrp < 0.0 or spread < 0.0:
         return "INVERTED_CRASH_TURBULENCE"
-    elif variance_risk_premium > 3.0 or vol_spread > 5.0:
+    elif vrp > 3.0 or spread > 5.0:
         return "ELEVATED_CRASH_INSURANCE_PREMIUM"
-    elif variance_risk_premium >= 0.5:
+    elif vrp >= 0.5:
         return "NORMAL_RISK_PREMIUM_EQUILIBRIUM"
     else:
         return "COMPLACENT_UNDERPRICED_RISK"
@@ -128,7 +155,19 @@ def compute_newey_west_ols(
     Returns:
         Tuple of (alpha, beta, t_stat_beta, p_val_beta, r_squared_pct).
     """
+    lags_int = _validate_int(lags, "lags", min_value=1)
+    x_arr = np.asarray(x, dtype=float)
+    y_arr = np.asarray(y, dtype=float)
+    if len(x_arr) != len(y_arr):
+        raise ValueError(f"Length mismatch: x ({len(x_arr)}) vs y ({len(y_arr)})")
+
+    finite_mask = np.isfinite(x_arr) & np.isfinite(y_arr)
+    x = x_arr[finite_mask]
+    y = y_arr[finite_mask]
     n = len(x)
+    if n < 3:
+        raise ValueError(f"Insufficient finite observations ({n}) for Newey-West OLS; need at least 3")
+
     X = np.column_stack([np.ones(n), x])
     XtX_inv = np.linalg.pinv(X.T @ X)
     beta_hat = XtX_inv @ (X.T @ y)
@@ -142,7 +181,7 @@ def compute_newey_west_ols(
     r2_pct = float(max(0.0, 1.0 - (ss_res / max(1e-12, ss_tot))) * 100.0)
 
     # Newey-West HAC Covariance Matrix
-    L = max(1, min(lags, n // 3))
+    L = max(1, min(lags_int, n // 3))
     # Gamma_0
     S = np.zeros((2, 2))
     for t in range(n):
@@ -193,10 +232,9 @@ def evaluate_variance_risk_premium_profile(
         VarianceRiskPremiumReceipt with cryptographic HMAC-SHA256 signature and tamper verification.
     """
     clean_ticker = validate_ticker(ticker)
-    assert_finite_number(horizon_sessions, "horizon_sessions")
-    assert_finite_number(lookback_window, "lookback_window")
-
-    k = int(max(5, min(63, horizon_sessions)))
+    horizon_int = _validate_int(horizon_sessions, "horizon_sessions", min_value=1)
+    k = int(max(5, min(63, horizon_int)))
+    lookback_int = _validate_int(lookback_window, "lookback_window", min_value=k + 2)
 
     # Load price history if not supplied
     if asset_prices is None:
@@ -205,10 +243,12 @@ def evaluate_variance_risk_premium_profile(
             raise ValueError(
                 f"Insufficient observation history for {clean_ticker} (minimum {k + 30} sessions required)."
             )
+        if "session_date" in df_obs.columns:
+            df_obs = df_obs.sort_values("session_date").drop_duplicates(subset=["session_date"])
         col = "adj_close" if "adj_close" in df_obs.columns else "close"
-        s_prices = df_obs[col].dropna().astype(float)
+        s_prices = _clean_positive_prices(df_obs[col])
     else:
-        s_prices = pd.Series(asset_prices, dtype=float).dropna()
+        s_prices = _clean_positive_prices(asset_prices)
 
     total_sessions = len(s_prices)
     if total_sessions < k + 25:
@@ -217,19 +257,24 @@ def evaluate_variance_risk_premium_profile(
         )
 
     # Slice lookback window
-    window = min(lookback_window, total_sessions)
+    window = min(lookback_int, total_sessions)
     p_series = s_prices.iloc[-window:]
-    returns = p_series.pct_change().dropna()
+    returns = p_series.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
 
     # Calculate rolling physical realized volatility (annualized, 252 days)
     # Using rolling k-session standard deviation
     rolling_rv = returns.rolling(window=k).std(ddof=1) * math.sqrt(252.0)
-    current_rv = float(rolling_rv.dropna().iloc[-1])
+    valid_rv = rolling_rv.dropna()
+    if valid_rv.empty:
+        raise ValueError(f"Insufficient valid returns ({len(returns)}) for horizon {k}")
+    current_rv = float(valid_rv.iloc[-1])
 
     # Derive current Implied Volatility (IV)
     if implied_volatility is not None:
-        assert_finite_number(implied_volatility, "implied_volatility")
-        current_iv = float(max(0.01, implied_volatility))
+        iv_in = _validate_real(implied_volatility, "implied_volatility")
+        if iv_in < 0:
+            raise ValueError(f"implied_volatility must be non-negative, got {implied_volatility}")
+        current_iv = float(max(0.01, iv_in))
     else:
         # Institutional proxy: 1.15 * historical realized volatility plus extreme tail adjustment
         # Implied vol typically commands a +15% structural premium over realized vol in normal regimes
@@ -245,7 +290,6 @@ def evaluate_variance_risk_premium_profile(
     vol_spread = float((current_iv - current_rv) * 100.0)
 
     # Volatility-of-Volatility (VoV): std of rolling volatility
-    valid_rv = rolling_rv.dropna()
     vov_val = float(valid_rv.std(ddof=1) * 100.0) if len(valid_rv) > 5 else 5.0
 
     # Historical VRP series and forward return predictive regression

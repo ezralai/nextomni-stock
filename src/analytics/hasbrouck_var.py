@@ -24,9 +24,9 @@ References:
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-import hashlib
 import hmac
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -86,6 +86,22 @@ class HasbrouckReceipt:
         return asdict(self)
 
 
+def _validate_real(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite real number, got bool")
+    return assert_finite_number(value, name)
+
+
+def _validate_int(value: Any, name: str, min_value: int = 1) -> int:
+    _validate_real(value, name)
+    if not isinstance(value, numbers.Integral) or isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {min_value}, got {value!r}")
+    int_val = int(value)
+    if int_val < min_value:
+        raise ValueError(f"{name} must be at least {min_value}, got {int_val}")
+    return int_val
+
+
 def classify_market_quality_regime(information_share_pct: float) -> str:
     """Classify microstructure information asymmetry tier according to Hasbrouck standards.
 
@@ -94,9 +110,10 @@ def classify_market_quality_regime(information_share_pct: float) -> str:
         15.0% <= R_w^2 < 35.0%: MODERATE_INFORMED_FLOW (Balanced microstructure with active trade price discovery)
         R_w^2 < 15.0%: PUBLIC_NEWS_DOMINATED (Prices driven by macro announcements; trades are mostly liquidity noise)
     """
-    if information_share_pct >= 35.0:
+    share = _validate_real(information_share_pct, "information_share_pct")
+    if share >= 35.0:
         return "HIGH_INFORMATIONAL_ASYMMETRY"
-    elif information_share_pct >= 15.0:
+    elif share >= 15.0:
         return "MODERATE_INFORMED_FLOW"
     else:
         return "PUBLIC_NEWS_DOMINATED"
@@ -115,19 +132,31 @@ def construct_signed_order_flow(
     Returns:
         Tuple of (returns_array, standardized_signed_order_flow_array).
     """
-    s_p = pd.Series(prices, dtype=float).dropna()
-    s_v = pd.Series(volumes, dtype=float).dropna()
+    s_p = prices.copy() if isinstance(prices, pd.Series) else pd.Series(prices)
+    s_v = volumes.copy() if isinstance(volumes, pd.Series) else pd.Series(volumes)
+
+    if isinstance(s_p.index, pd.DatetimeIndex) and not s_p.index.is_monotonic_increasing:
+        s_p = s_p.sort_index()
+    if isinstance(s_v.index, pd.DatetimeIndex) and not s_v.index.is_monotonic_increasing:
+        s_v = s_v.sort_index()
+
+    s_p = pd.to_numeric(s_p, errors="coerce")
+    s_v = pd.to_numeric(s_v, errors="coerce")
 
     if len(s_p) != len(s_v):
         min_len = min(len(s_p), len(s_v))
-        s_p = s_p.iloc[-min_len:]
-        s_v = s_v.iloc[-min_len:]
+        p_raw = s_p.iloc[-min_len:].to_numpy(dtype=float)
+        v_raw = s_v.iloc[-min_len:].to_numpy(dtype=float)
+    else:
+        p_raw = s_p.to_numpy(dtype=float)
+        v_raw = s_v.to_numpy(dtype=float)
 
-    if len(s_p) < 20:
-        raise ValueError(f"Insufficient observations ({len(s_p)}), need at least 20")
+    valid_mask = np.isfinite(p_raw) & (p_raw > 0.0) & np.isfinite(v_raw) & (v_raw >= 0.0)
+    p = p_raw[valid_mask]
+    v = v_raw[valid_mask]
 
-    p = s_p.values
-    v = s_v.values
+    if len(p) < 20:
+        raise ValueError(f"Insufficient observations ({len(p)}), need at least 20")
 
     # Daily price returns
     ret = np.diff(p) / np.maximum(p[:-1], 1e-8)
@@ -184,18 +213,22 @@ def estimate_hasbrouck_var(
             irf_curve_bps (List of cumulative impulse responses)
             market_quality_regime (str)
     """
-    assert_finite_number(lags, "lags")
-    assert_finite_number(irf_horizon, "irf_horizon")
+    lags_int = _validate_int(lags, "lags", min_value=1)
+    horizon_int = _validate_int(irf_horizon, "irf_horizon", min_value=1)
 
-    p = int(max(1, min(10, lags)))
-    h_steps = int(max(5, min(50, irf_horizon)))
+    p = int(max(1, min(10, lags_int)))
+    h_steps = int(max(5, min(50, horizon_int)))
 
     r = np.asarray(returns, dtype=float)
     x = np.asarray(trade_flows, dtype=float)
+    if len(r) != len(x):
+        raise ValueError(f"Length mismatch: returns ({len(r)}) vs trade_flows ({len(x)})")
+
+    finite_mask = np.isfinite(r) & np.isfinite(x)
+    r = r[finite_mask]
+    x = x[finite_mask]
     n = len(r)
 
-    if n != len(x):
-        raise ValueError(f"Length mismatch: returns ({n}) vs trade_flows ({len(x)})")
     if n < p * 4 + 10:
         raise ValueError(f"Insufficient observations ({n}) for {p} lags; need at least {p * 4 + 10}")
 
@@ -325,9 +358,9 @@ def evaluate_hasbrouck_var_profile(
         HasbrouckReceipt with cryptographic HMAC-SHA256 signature and tamper verification.
     """
     clean_ticker = validate_ticker(ticker)
-    assert_finite_number(var_lags, "var_lags")
-    assert_finite_number(irf_horizon, "irf_horizon")
-    assert_finite_number(lookback_window, "lookback_window")
+    lags_int = _validate_int(var_lags, "var_lags", min_value=1)
+    horizon_int = _validate_int(irf_horizon, "irf_horizon", min_value=1)
+    lookback_int = _validate_int(lookback_window, "lookback_window", min_value=30)
 
     # Load data if not supplied
     if asset_prices is None or asset_volumes is None:
@@ -336,22 +369,39 @@ def evaluate_hasbrouck_var_profile(
             raise ValueError(
                 f"Insufficient observation history for {clean_ticker}. Synchronize ticker first."
             )
+        if "session_date" in df_obs.columns:
+            df_obs = df_obs.sort_values("session_date").drop_duplicates(subset=["session_date"])
         p_col = "adj_close" if "adj_close" in df_obs.columns else "close"
         v_col = "volume"
-        s_p = df_obs[p_col].dropna().astype(float)
-        s_v = df_obs[v_col].dropna().astype(float)
+        p_raw = pd.to_numeric(df_obs[p_col], errors="coerce").to_numpy(dtype=float)
+        v_raw = pd.to_numeric(df_obs[v_col], errors="coerce").to_numpy(dtype=float)
+        valid_mask = np.isfinite(p_raw) & (p_raw > 0.0) & np.isfinite(v_raw) & (v_raw >= 0.0)
+        p_clean = p_raw[valid_mask]
+        v_clean = v_raw[valid_mask]
     else:
-        s_p = pd.Series(asset_prices, dtype=float).dropna()
-        s_v = pd.Series(asset_volumes, dtype=float).dropna()
+        s_p = asset_prices.copy() if isinstance(asset_prices, pd.Series) else pd.Series(asset_prices)
+        s_v = asset_volumes.copy() if isinstance(asset_volumes, pd.Series) else pd.Series(asset_volumes)
+        if isinstance(s_p.index, pd.DatetimeIndex) and not s_p.index.is_monotonic_increasing:
+            s_p = s_p.sort_index()
+        if isinstance(s_v.index, pd.DatetimeIndex) and not s_v.index.is_monotonic_increasing:
+            s_v = s_v.sort_index()
+        p_raw = pd.to_numeric(s_p, errors="coerce").to_numpy(dtype=float)
+        v_raw = pd.to_numeric(s_v, errors="coerce").to_numpy(dtype=float)
+        min_len = min(len(p_raw), len(v_raw))
+        p_raw = p_raw[-min_len:]
+        v_raw = v_raw[-min_len:]
+        valid_mask = np.isfinite(p_raw) & (p_raw > 0.0) & np.isfinite(v_raw) & (v_raw >= 0.0)
+        p_clean = p_raw[valid_mask]
+        v_clean = v_raw[valid_mask]
 
-    total_sessions = min(len(s_p), len(s_v))
+    total_sessions = len(p_clean)
     if total_sessions < 30:
         raise ValueError(f"Insufficient aligned sessions ({total_sessions}), need at least 30")
 
     # Slice lookback window
-    window = min(lookback_window, total_sessions)
-    p_slice = s_p.iloc[-window:].values
-    v_slice = s_v.iloc[-window:].values
+    window = min(lookback_int, total_sessions)
+    p_slice = p_clean[-window:]
+    v_slice = v_clean[-window:]
 
     # Construct returns and standardized signed order flow
     rets, flows = construct_signed_order_flow(p_slice, v_slice)
@@ -370,8 +420,8 @@ def evaluate_hasbrouck_var_profile(
     ) = estimate_hasbrouck_var(
         returns=rets,
         trade_flows=flows,
-        lags=var_lags,
-        irf_horizon=irf_horizon,
+        lags=lags_int,
+        irf_horizon=horizon_int,
     )
 
     summary = (
@@ -384,8 +434,8 @@ def evaluate_hasbrouck_var_profile(
     return HasbrouckReceipt(
         ticker=clean_ticker,
         sample_sessions=len(rets),
-        var_lags=var_lags,
-        irf_horizon=irf_horizon,
+        var_lags=lags_int,
+        irf_horizon=horizon_int,
         contemporaneous_impact_bps=contemp_bps,
         permanent_impact_bps=perm_bps,
         transient_impact_bps=transient_bps,
