@@ -4,6 +4,7 @@ Implements a non-linear tree ensemble using scikit-learn's HistGradientBoostingR
 with StandardScaler normalization fitted strictly on training folds to eliminate lookahead bias.
 """
 
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import joblib
@@ -34,19 +35,30 @@ class GradientBoostingForecaster(BaseForecaster):
         model_version: str = "1.0.0",
     ):
         super().__init__(model_version=model_version)
-        if max_depth is not None and max_depth < 1:
+        if max_depth is not None and (
+            isinstance(max_depth, bool) or not isinstance(max_depth, numbers.Integral) or int(max_depth) < 1
+        ):
             raise ValueError(f"max_depth must be >= 1 or None, got {max_depth}.")
-        if min_samples_leaf < 1:
+        if isinstance(min_samples_leaf, bool) or not isinstance(min_samples_leaf, numbers.Integral) or int(min_samples_leaf) < 1:
             raise ValueError(f"min_samples_leaf must be >= 1, got {min_samples_leaf}.")
-        if not np.isfinite(l2_regularization) or l2_regularization < 0.0:
+        if (
+            isinstance(l2_regularization, bool)
+            or not isinstance(l2_regularization, numbers.Real)
+            or not np.isfinite(l2_regularization)
+            or l2_regularization < 0.0
+        ):
             raise ValueError(f"l2_regularization must be finite and >= 0, got {l2_regularization}.")
-        if max_iter < 1:
+        if isinstance(max_iter, bool) or not isinstance(max_iter, numbers.Integral) or int(max_iter) < 1:
             raise ValueError(f"max_iter must be >= 1, got {max_iter}.")
-        self.max_depth = max_depth
-        self.min_samples_leaf = min_samples_leaf
+        if random_state is not None and (
+            isinstance(random_state, bool) or not isinstance(random_state, numbers.Integral)
+        ):
+            raise ValueError(f"random_state must be an integer or None, got {random_state}.")
+        self.max_depth = int(max_depth) if max_depth is not None else None
+        self.min_samples_leaf = int(min_samples_leaf)
         self.l2_regularization = float(l2_regularization)
-        self.max_iter = max_iter
-        self.random_state = random_state
+        self.max_iter = int(max_iter)
+        self.random_state = int(random_state) if random_state is not None else None
 
         self.scaler = StandardScaler()
         self.model = HistGradientBoostingRegressor(
@@ -95,14 +107,46 @@ class GradientBoostingForecaster(BaseForecaster):
                 self.feature_names = list(X.columns)
                 arr = X.to_numpy(dtype=float)
             else:
+                missing = [col for col in self.feature_names if col not in X.columns]
+                if missing:
+                    raise ValueError(f"Missing required feature columns for prediction: {missing}")
                 arr = X[self.feature_names].to_numpy(dtype=float)
         else:
             arr = np.asarray(X, dtype=float)
             if arr.ndim == 1:
                 arr = arr.reshape(1, -1)
+            elif arr.ndim != 2:
+                raise ValueError(f"Expected 1D or 2D feature array, got {arr.ndim}D.")
             if is_fit:
                 self.feature_names = [f"f{i}" for i in range(arr.shape[1])]
+            elif arr.shape[1] != len(self.feature_names):
+                raise ValueError(
+                    f"Feature count mismatch: expected {len(self.feature_names)}, got {arr.shape[1]}."
+                )
         return np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+
+    @staticmethod
+    def _validate_predict_origin(
+        p_origin: Union[pd.Series, np.ndarray, float],
+        n_samples: int,
+    ) -> np.ndarray:
+        """Validate prediction origin prices are finite, strictly positive, and length-compatible."""
+        if isinstance(p_origin, bool):
+            raise ValueError("p_origin must be a finite positive price, got bool.")
+        p_raw = np.asarray(p_origin, dtype=float)
+        if p_raw.ndim == 0:
+            p_val = float(p_raw)
+            if not np.isfinite(p_val) or p_val <= 0.0:
+                raise ValueError(f"p_origin must be finite and strictly positive, got {p_origin}.")
+            return np.full(n_samples, p_val, dtype=float)
+        p_flat = p_raw.ravel()
+        if len(p_flat) != n_samples:
+            raise ValueError(
+                f"p_origin length mismatch: len(X)={n_samples}, len(p_origin)={len(p_flat)}."
+            )
+        if not np.all(np.isfinite(p_flat)) or not np.all(p_flat > 0.0):
+            raise ValueError("All p_origin values must be finite and strictly positive.")
+        return p_flat
 
     def fit(
         self,
@@ -168,12 +212,15 @@ class GradientBoostingForecaster(BaseForecaster):
             raise RuntimeError("Model must be fitted before calling predict.")
 
         # Transform using training scaler (NO DATA LEAKAGE)
-        X_scaled = self.scaler.transform(self._prepare_features(X, is_fit=False))
+        X_arr = self._prepare_features(X, is_fit=False)
+        if len(X_arr) == 0:
+            raise ValueError("Cannot predict on an empty feature matrix.")
+        p_orig = self._validate_predict_origin(p_origin, len(X_arr))
+        X_scaled = self.scaler.transform(X_arr)
 
         # Predict future return
         pred_return = self.model.predict(X_scaled)
 
-        p_orig = np.asarray(p_origin, dtype=float)
         pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
         return pred_price
 
@@ -191,12 +238,20 @@ class GradientBoostingForecaster(BaseForecaster):
         """
         if not self._fitted:
             raise RuntimeError("Model must be fitted before calling predict_interval.")
-        if not (0.0 < confidence_level < 1.0):
+        if (
+            isinstance(confidence_level, bool)
+            or not isinstance(confidence_level, numbers.Real)
+            or not np.isfinite(confidence_level)
+            or not (0.0 < confidence_level < 1.0)
+        ):
             raise ValueError(f"confidence_level must be strictly in (0, 1), got {confidence_level}")
 
-        X_scaled = self.scaler.transform(self._prepare_features(X, is_fit=False))
+        X_arr = self._prepare_features(X, is_fit=False)
+        if len(X_arr) == 0:
+            raise ValueError("Cannot predict intervals on an empty feature matrix.")
+        p_orig = self._validate_predict_origin(p_origin, len(X_arr))
+        X_scaled = self.scaler.transform(X_arr)
         pred_return = self.model.predict(X_scaled)
-        p_orig = np.asarray(p_origin, dtype=float)
         pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
 
         # 1. Use empirical quantile trees when evaluating 80% CI
@@ -247,7 +302,10 @@ class GradientBoostingForecaster(BaseForecaster):
         if not self._fitted:
             raise RuntimeError("Model must be fitted before calling explain_forecast.")
 
-        x_mat = self._prepare_features(X, is_fit=False)[-1:]
+        x_all = self._prepare_features(X, is_fit=False)
+        if len(x_all) == 0:
+            raise ValueError("Cannot explain forecast on an empty feature matrix.")
+        x_mat = x_all[-1:]
         x_scaled = self.scaler.transform(x_mat)
         pred_return = float(self.model.predict(x_scaled)[0])
 
@@ -331,6 +389,8 @@ class GradientBoostingForecaster(BaseForecaster):
             if not verify_model_artifact(path):
                 raise SecurityValidationError(f"Cryptographic signature check failed or missing .sig for {path}")
         data = joblib.load(path)
+        if not isinstance(data, dict) or not {"feature_names", "scaler", "model"}.issubset(data):
+            raise ValueError(f"Invalid or corrupted GradientBoostingForecaster artifact: {path}")
         instance = cls(
             max_depth=data.get("max_depth", 3),
             min_samples_leaf=data.get("min_samples_leaf", 15),

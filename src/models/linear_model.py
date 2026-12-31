@@ -4,6 +4,7 @@ Implements an interpretable Ridge/Linear Regression model with StandardScaler
 normalization fitted strictly on training data to prevent lookahead leakage.
 """
 
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import joblib
@@ -26,7 +27,7 @@ class LinearRegressionForecaster(BaseForecaster):
 
     def __init__(self, alpha: float = 1.0, model_version: str = "1.0.0"):
         super().__init__(model_version=model_version)
-        if not np.isfinite(alpha) or alpha < 0.0:
+        if isinstance(alpha, bool) or not isinstance(alpha, numbers.Real) or not np.isfinite(alpha) or alpha < 0.0:
             raise ValueError(f"Ridge alpha must be finite and >= 0, got {alpha}.")
         self.alpha = float(alpha)
         self.scaler = StandardScaler()
@@ -48,14 +49,46 @@ class LinearRegressionForecaster(BaseForecaster):
                 self.feature_names = list(X.columns)
                 arr = X.to_numpy(dtype=float)
             else:
+                missing = [col for col in self.feature_names if col not in X.columns]
+                if missing:
+                    raise ValueError(f"Missing required feature columns for prediction: {missing}")
                 arr = X[self.feature_names].to_numpy(dtype=float)
         else:
             arr = np.asarray(X, dtype=float)
             if arr.ndim == 1:
                 arr = arr.reshape(1, -1)
+            elif arr.ndim != 2:
+                raise ValueError(f"Expected 1D or 2D feature array, got {arr.ndim}D.")
             if is_fit:
                 self.feature_names = [f"f{i}" for i in range(arr.shape[1])]
+            elif arr.shape[1] != len(self.feature_names):
+                raise ValueError(
+                    f"Feature count mismatch: expected {len(self.feature_names)}, got {arr.shape[1]}."
+                )
         return np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+
+    @staticmethod
+    def _validate_predict_origin(
+        p_origin: Union[pd.Series, np.ndarray, float],
+        n_samples: int,
+    ) -> np.ndarray:
+        """Validate prediction origin prices are finite, strictly positive, and length-compatible."""
+        if isinstance(p_origin, bool):
+            raise ValueError("p_origin must be a finite positive price, got bool.")
+        p_raw = np.asarray(p_origin, dtype=float)
+        if p_raw.ndim == 0:
+            p_val = float(p_raw)
+            if not np.isfinite(p_val) or p_val <= 0.0:
+                raise ValueError(f"p_origin must be finite and strictly positive, got {p_origin}.")
+            return np.full(n_samples, p_val, dtype=float)
+        p_flat = p_raw.ravel()
+        if len(p_flat) != n_samples:
+            raise ValueError(
+                f"p_origin length mismatch: len(X)={n_samples}, len(p_origin)={len(p_flat)}."
+            )
+        if not np.all(np.isfinite(p_flat)) or not np.all(p_flat > 0.0):
+            raise ValueError("All p_origin values must be finite and strictly positive.")
+        return p_flat
 
     def fit(
         self,
@@ -115,12 +148,15 @@ class LinearRegressionForecaster(BaseForecaster):
             raise RuntimeError("Model must be fitted before calling predict.")
 
         # Transform using training scaler (NO DATA LEAKAGE)
-        X_scaled = self.scaler.transform(self._prepare_features(X, is_fit=False))
+        X_arr = self._prepare_features(X, is_fit=False)
+        if len(X_arr) == 0:
+            raise ValueError("Cannot predict on an empty feature matrix.")
+        p_orig = self._validate_predict_origin(p_origin, len(X_arr))
+        X_scaled = self.scaler.transform(X_arr)
 
         # Predict future fractional return r_pred
         pred_return = self.model.predict(X_scaled)
 
-        p_orig = np.asarray(p_origin, dtype=float)
         # Convert predicted return to physically non-negative price level
         pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
         return pred_price
@@ -134,15 +170,23 @@ class LinearRegressionForecaster(BaseForecaster):
         """Predict price levels and physically non-negative confidence interval bounds."""
         if not self.is_fitted:
             raise RuntimeError("Model must be fitted before calling predict_interval.")
-        if not (0.0 < confidence_level < 1.0):
+        if (
+            isinstance(confidence_level, bool)
+            or not isinstance(confidence_level, numbers.Real)
+            or not np.isfinite(confidence_level)
+            or not (0.0 < confidence_level < 1.0)
+        ):
             raise ValueError(f"confidence_level must be strictly in (0, 1), got {confidence_level}")
 
         from scipy import stats
-        z = float(stats.norm.ppf(0.5 + confidence_level / 2.0))
+        z = float(stats.norm.ppf(0.5 + float(confidence_level) / 2.0))
 
-        X_scaled = self.scaler.transform(self._prepare_features(X, is_fit=False))
+        X_arr = self._prepare_features(X, is_fit=False)
+        if len(X_arr) == 0:
+            raise ValueError("Cannot predict intervals on an empty feature matrix.")
+        p_orig = self._validate_predict_origin(p_origin, len(X_arr))
+        X_scaled = self.scaler.transform(X_arr)
         pred_return = self.model.predict(X_scaled)
-        p_orig = np.asarray(p_origin, dtype=float)
 
         pred_price = np.maximum(p_orig * (1.0 + pred_return), 0.01)
         lower_return = pred_return - (z * self.residual_std_)
@@ -175,7 +219,10 @@ class LinearRegressionForecaster(BaseForecaster):
         if not self.is_fitted:
             raise RuntimeError("Model must be fitted before calling explain_forecast.")
 
-        x_mat = self._prepare_features(X, is_fit=False)[-1:]
+        x_all = self._prepare_features(X, is_fit=False)
+        if len(x_all) == 0:
+            raise ValueError("Cannot explain forecast on an empty feature matrix.")
+        x_mat = x_all[-1:]
         x_scaled = self.scaler.transform(x_mat)[0]
         coefs = self.model.coef_
         contributions: Dict[str, float] = {
@@ -229,6 +276,8 @@ class LinearRegressionForecaster(BaseForecaster):
             if not verify_model_artifact(path):
                 raise SecurityValidationError(f"Cryptographic signature check failed or missing .sig for {path}")
         data = joblib.load(path)
+        if not isinstance(data, dict) or not {"alpha", "model_version", "feature_names", "scaler", "model"}.issubset(data):
+            raise ValueError(f"Invalid or corrupted LinearRegressionForecaster artifact: {path}")
         instance = cls(alpha=data["alpha"], model_version=data["model_version"])
         instance.feature_names = data["feature_names"]
         instance.scaler = data["scaler"]
