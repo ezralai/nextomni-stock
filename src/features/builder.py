@@ -84,8 +84,9 @@ def build_feature_matrix(
     data = df.copy()
     data = data.sort_values("session_date", ascending=True).reset_index(drop=True)
 
-    # Coerce numeric price and volume and neutralize +/-inf so EWM/rolling windows are never poisoned
+    # Coerce numeric price and volume and neutralize non-positive/+/-inf so EWM/rolling windows are never poisoned
     data[price_col] = pd.to_numeric(data[price_col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    data.loc[data[price_col] <= 0.0, price_col] = np.nan
     data["volume"] = pd.to_numeric(data["volume"], errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0)
 
     # Base daily returns
@@ -111,10 +112,17 @@ def build_feature_matrix(
 
     # 5. Garman-Klass Volatility (lower-variance intra-day estimator)
     # sigma_GK^2 = 0.5 * (ln(H/L))^2 - (2*ln(2) - 1) * (ln(C/O))^2
-    high_clean = np.maximum(data.get("high", data[price_col]), 1e-4)
-    low_clean = np.maximum(data.get("low", data[price_col]), 1e-4)
-    close_clean = np.maximum(data.get("close", data[price_col]), 1e-4)
-    open_clean = np.maximum(data.get("open", data[price_col]), 1e-4)
+    def _clean_ohlc(col_name: str) -> pd.Series:
+        raw = data[col_name] if col_name in data.columns else data[price_col]
+        cleaned = pd.to_numeric(raw, errors="coerce").replace([np.inf, -np.inf], np.nan)
+        cleaned = cleaned.where(cleaned > 0.0, data[price_col])
+        return np.maximum(cleaned, 1e-4)
+
+    high_clean = _clean_ohlc("high")
+    low_clean = _clean_ohlc("low")
+    high_clean = np.maximum(high_clean, low_clean)
+    close_clean = _clean_ohlc("close")
+    open_clean = _clean_ohlc("open")
 
     log_hl = np.log(high_clean / low_clean)
     log_co = np.log(close_clean / open_clean)

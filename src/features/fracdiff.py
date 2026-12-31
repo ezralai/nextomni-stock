@@ -11,6 +11,7 @@ References:
 
 import hmac
 import math
+import numbers
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -104,12 +105,15 @@ def get_fractional_weights(
     Returns:
         NumPy array of expansion weights w = [w_0, w_1, ..., w_{l-1}].
     """
-    if not math.isfinite(d) or d < 0.0:
+    if isinstance(d, bool) or not isinstance(d, numbers.Real) or not math.isfinite(d) or d < 0.0:
         raise ValueError(f"Fractional differentiation order d must be finite and >= 0, got {d}.")
-    if not math.isfinite(threshold) or threshold <= 0.0:
+    if isinstance(threshold, bool) or not isinstance(threshold, numbers.Real) or not math.isfinite(threshold) or threshold <= 0.0:
         raise ValueError(f"Weight truncation threshold must be finite and > 0, got {threshold}.")
-    if max_l < 1:
+    if isinstance(max_l, bool) or not isinstance(max_l, numbers.Integral) or int(max_l) < 1:
         raise ValueError(f"max_l must be >= 1, got {max_l}.")
+    d = float(d)
+    threshold = float(threshold)
+    max_l = int(max_l)
 
     if d == 0.0:
         return np.array([1.0], dtype=float)
@@ -147,8 +151,9 @@ def fractional_differentiation_ffd(
         pd.Series aligned with original index, containing NaNs for the initial l - 1 entries.
     """
     if isinstance(series, pd.Series):
-        s_vals = series.values.astype(float)
-        idx = series.index
+        s_in = series.sort_index() if isinstance(series.index, pd.DatetimeIndex) and not series.index.is_monotonic_increasing else series
+        s_vals = pd.to_numeric(s_in, errors="coerce").to_numpy(dtype=float)
+        idx = s_in.index
     else:
         s_vals = np.asarray(series, dtype=float)
         idx = pd.RangeIndex(len(s_vals))
@@ -191,8 +196,9 @@ def augmented_dickey_fuller_test(
     Returns:
         Tuple of (adf_statistic, p_value, is_stationary_at_5pct).
     """
-    if lags < 0:
+    if isinstance(lags, bool) or not isinstance(lags, numbers.Integral) or int(lags) < 0:
         raise ValueError(f"ADF lags must be >= 0, got {lags}.")
+    lags = int(lags)
 
     arr = np.asarray(series, dtype=float)
     vals = arr[np.isfinite(arr)]
@@ -277,15 +283,16 @@ def find_optimal_d(
     Returns:
         Dictionary containing scan results, optimal d*, and correlation metrics.
     """
-    if not math.isfinite(threshold) or threshold <= 0.0:
+    if isinstance(threshold, bool) or not isinstance(threshold, numbers.Real) or not math.isfinite(threshold) or threshold <= 0.0:
         raise ValueError(f"threshold must be finite and > 0, got {threshold}.")
-    if not math.isfinite(d_step) or d_step <= 0.0:
+    if isinstance(d_step, bool) or not isinstance(d_step, numbers.Real) or not math.isfinite(d_step) or d_step <= 0.0:
         raise ValueError(f"d_step must be finite and > 0, got {d_step}.")
-    if not math.isfinite(max_d) or max_d < 0.0:
+    if isinstance(max_d, bool) or not isinstance(max_d, numbers.Real) or not math.isfinite(max_d) or max_d < 0.0:
         raise ValueError(f"max_d must be finite and >= 0, got {max_d}.")
 
     if isinstance(series, pd.Series):
-        s = series.astype(float)
+        s_in = series.sort_index() if isinstance(series.index, pd.DatetimeIndex) and not series.index.is_monotonic_increasing else series
+        s = pd.to_numeric(s_in, errors="coerce").astype(float)
     else:
         s = pd.Series(series, dtype=float)
     s = s[np.isfinite(s)]
@@ -394,8 +401,13 @@ def evaluate_fracdiff_profile(
         Cryptographically signed FracDiffReceipt.
     """
     clean_ticker = validate_ticker(ticker)
+    if target_d is not None and (
+        isinstance(target_d, bool) or not isinstance(target_d, numbers.Real) or not math.isfinite(target_d) or target_d < 0.0
+    ):
+        raise ValueError(f"target_d must be finite and >= 0, got {target_d}.")
     if isinstance(prices, pd.Series):
-        s = prices.astype(float)
+        p_in = prices.sort_index() if isinstance(prices.index, pd.DatetimeIndex) and not prices.index.is_monotonic_increasing else prices
+        s = pd.to_numeric(p_in, errors="coerce").astype(float)
     else:
         s = pd.Series(prices, dtype=float)
     s = s[np.isfinite(s)]
