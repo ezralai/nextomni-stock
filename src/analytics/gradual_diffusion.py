@@ -338,7 +338,7 @@ def evaluate_gradual_diffusion_profile(
         )
 
     # Deterministic simulation fallback
-    seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+    seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
     base_p = 100.0 + (seed % 80)
     trend = 0.0015 * ((seed % 10) - 4)  # drift
     sim_prices = [

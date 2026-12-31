@@ -297,7 +297,7 @@ def evaluate_innovation_capital_profile(
         if total_assets is None:
             total_assets = mcap * 0.80
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 60)
         mcap = latest_p * 60_000_000.0
 

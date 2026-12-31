@@ -303,7 +303,7 @@ def evaluate_contrarian_extrapolation_profile(
         if price_to_book is None:
             price_to_book = float(max(1.1, 2.2 + trailing_mom * 0.035))
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 75)
         trailing_mom = float(((seed % 60) - 25) * 1.2)
 

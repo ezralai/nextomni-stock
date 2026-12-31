@@ -398,7 +398,7 @@ def evaluate_dual_momentum_profile(
     # If insufficient history in database, synthesize calibrated multi-session series
     if len(prices) < 42:
         # Generate deterministic synthetic geometric Brownian motion series
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         rng = np.random.default_rng(seed)
 
         n_sessions = 252
@@ -410,7 +410,7 @@ def evaluate_dual_momentum_profile(
         prices = price_path.tolist()
 
     if bench_prices is None or len(bench_prices) < 42:
-        b_seed = int(hashlib.md5(clean_bench.encode("utf-8")).hexdigest()[:8], 16)
+        b_seed = int(hashlib.sha256(clean_bench.encode("utf-8")).hexdigest()[:8], 16)
         b_rng = np.random.default_rng(b_seed)
         n_sessions = len(prices)
         b_drift = 0.00035

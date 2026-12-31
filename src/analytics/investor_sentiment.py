@@ -277,7 +277,7 @@ def evaluate_investor_sentiment_profile(
         top_5 = sorted_ret[: min(5, len(sorted_ret))]
         max_5 = float(np.mean(top_5) * 100.0)
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 60)
         ann_vol = 24.0 + (seed % 15)
         max_5 = 3.2 + (seed % 5) * 0.4

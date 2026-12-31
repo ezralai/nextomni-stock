@@ -302,7 +302,7 @@ def evaluate_bsv_sentiment_profile(
         )
 
     # Deterministic simulation fallback
-    seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+    seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
     base_p = 100.0 + (seed % 65)
     drift = 0.0025 * ((seed % 8) - 3)
     sim_prices = [

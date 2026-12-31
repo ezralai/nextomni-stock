@@ -395,7 +395,7 @@ def evaluate_short_term_reversal_profile(
         bench_prices = None
 
     if len(prices) < 30:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         rng = np.random.default_rng(seed)
         n_sessions = 120
         # Calibrated geometric returns with slight negative serial correlation
@@ -408,7 +408,7 @@ def evaluate_short_term_reversal_profile(
         volumes = (rng.normal(2_000_000, 300_000, n_sessions).clip(500_000, 10_000_000)).tolist()
 
     if bench_prices is None or len(bench_prices) < 30:
-        b_seed = int(hashlib.md5(clean_bench.encode("utf-8")).hexdigest()[:8], 16)
+        b_seed = int(hashlib.sha256(clean_bench.encode("utf-8")).hexdigest()[:8], 16)
         b_rng = np.random.default_rng(b_seed)
         n_sessions = len(prices)
         b_innovations = b_rng.normal(loc=0.00035, scale=0.010, size=n_sessions)

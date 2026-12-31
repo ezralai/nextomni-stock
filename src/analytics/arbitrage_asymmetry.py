@@ -326,7 +326,7 @@ def evaluate_arbitrage_asymmetry_profile(
         avg_vol = float(np.mean(volumes[-20:])) if volumes else 1_000_000.0
         turnover = float((avg_vol / shares_out) * 100.0)
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 60)
         ivol = 25.0 + (seed % 20)
         turnover = 1.2 + (seed % 4) * 0.5

@@ -297,7 +297,7 @@ def evaluate_q_factor_profile(
             # Typical asset expansion
             investment_to_assets_pct = float(max(2.0, 5.0 + (ann_vol * 0.10)))
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 60)
         if return_on_equity_pct is None:
             return_on_equity_pct = 14.0 + (seed % 12)

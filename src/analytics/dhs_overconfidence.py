@@ -325,7 +325,7 @@ def evaluate_dhs_overconfidence_profile(
         )
 
     # Deterministic simulation fallback
-    seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+    seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
     base_p = 100.0 + (seed % 70)
     drift = 0.002 * ((seed % 10) - 4)
     sim_prices = [

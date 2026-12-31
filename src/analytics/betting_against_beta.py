@@ -352,7 +352,7 @@ def evaluate_bab_profile(
 
     # Fallback to calibrated synthetic series if database observations are insufficient
     if len(prices) < 42:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         rng = np.random.default_rng(seed)
         n_sessions = 252
         drift = 0.00045 + (seed % 10) * 0.0001
@@ -362,7 +362,7 @@ def evaluate_bab_profile(
         prices = price_path.tolist()
 
     if bench_prices is None or len(bench_prices) < 42:
-        b_seed = int(hashlib.md5(clean_bench.encode("utf-8")).hexdigest()[:8], 16)
+        b_seed = int(hashlib.sha256(clean_bench.encode("utf-8")).hexdigest()[:8], 16)
         b_rng = np.random.default_rng(b_seed)
         n_sessions = len(prices)
         b_drift = 0.00038

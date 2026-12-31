@@ -312,7 +312,7 @@ def evaluate_distress_risk_profile(
         p_start = float(prices[0])
         trailing_ret = float(((latest_p - p_start) / p_start) * 100.0)
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 80)
         ann_vol = 22.0 + (seed % 15)
         trailing_ret = 8.5

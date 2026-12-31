@@ -269,7 +269,7 @@ def evaluate_accrual_anomaly_profile(
             cash_conversion_factor = 1.15 if ann_vol < 25.0 else 0.85
             operating_cash_flow = net_income * cash_conversion_factor
     else:
-        seed = int(hashlib.md5(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
+        seed = int(hashlib.sha256(clean_ticker.encode("utf-8")).hexdigest()[:8], 16)
         latest_p = 100.0 + (seed % 60)
         if average_total_assets is None:
             average_total_assets = 10_000_000_000.0
