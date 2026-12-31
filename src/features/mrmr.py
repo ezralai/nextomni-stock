@@ -13,6 +13,7 @@ References:
 """
 
 import hmac
+import numbers
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -124,7 +125,24 @@ def select_mrmr_features(
     if crit_norm not in ("MID", "MIQ"):
         raise ValueError(f"Invalid mRMR criterion: {criterion}. Must be 'MID' or 'MIQ'.")
 
-    k_target = max(1, min(n_features_to_select, num_candidates))
+    if (
+        isinstance(n_features_to_select, bool)
+        or not isinstance(n_features_to_select, numbers.Integral)
+        or int(n_features_to_select) < 1
+    ):
+        raise ValueError(f"n_features_to_select must be an integer >= 1, got {n_features_to_select}.")
+    if (
+        isinstance(horizon_sessions, bool)
+        or not isinstance(horizon_sessions, numbers.Integral)
+        or int(horizon_sessions) < 1
+    ):
+        raise ValueError(f"horizon_sessions must be an integer >= 1, got {horizon_sessions}.")
+    if isinstance(random_state, bool) or not isinstance(random_state, numbers.Integral):
+        raise ValueError(f"random_state must be an integer, got {random_state}.")
+    horizon_sessions = int(horizon_sessions)
+    random_state = int(random_state)
+
+    k_target = max(1, min(int(n_features_to_select), num_candidates))
     sample_size = len(X)
 
     # 1. Compute Mutual Information Relevance: I(f_i; y)
@@ -271,9 +289,14 @@ def evaluate_mrmr_profile(
 ) -> MRMRReceipt:
     """High-level orchestrator: loads data, builds feature matrix, and executes mRMR selection."""
     valid_ticker = validate_ticker(ticker.strip().upper())
+    if isinstance(horizon_sessions, bool) or not isinstance(horizon_sessions, numbers.Integral):
+        raise ValueError(f"Invalid horizon_sessions: {horizon_sessions}. Must be 1, 5, or 21.")
     horizon = int(horizon_sessions)
     if horizon not in (1, 5, 21):
         raise ValueError(f"Invalid horizon_sessions: {horizon}. Must be 1, 5, or 21.")
+    if isinstance(n_features, bool) or not isinstance(n_features, numbers.Integral) or int(n_features) < 1:
+        raise ValueError(f"n_features must be an integer >= 1, got {n_features}.")
+    n_features = int(n_features)
 
     df_obs = get_observations(valid_ticker, db_path=db_path)
     if df_obs.empty or len(df_obs) < 35:

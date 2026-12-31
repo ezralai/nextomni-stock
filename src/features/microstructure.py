@@ -6,6 +6,7 @@ estimator, and Kyle's lambda price impact proxy for multi-asset equity analysis.
 
 from dataclasses import asdict, dataclass
 import math
+import numbers
 from typing import Any, Dict
 import numpy as np
 import pandas as pd
@@ -54,8 +55,9 @@ def compute_amihud_illiquidity(
     Returns:
         Series of rolling Amihud illiquidity scaled by 10^6.
     """
-    if window < 1:
+    if isinstance(window, bool) or not isinstance(window, numbers.Integral) or int(window) < 1:
         raise ValueError(f"Amihud window must be >= 1, got {window}.")
+    window = int(window)
 
     clean_p = pd.to_numeric(prices, errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0)
     clean_v = pd.to_numeric(volumes, errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0)
@@ -95,8 +97,9 @@ def compute_corwin_schultz_spread(
     Returns:
         Series of estimated percentage bid-ask spread in [0, 1].
     """
-    if window < 1:
+    if isinstance(window, bool) or not isinstance(window, numbers.Integral) or int(window) < 1:
         raise ValueError(f"Corwin-Schultz window must be >= 1, got {window}.")
+    window = int(window)
 
     h_clean = pd.to_numeric(high, errors="coerce").replace([np.inf, -np.inf], np.nan)
     l_clean = pd.to_numeric(low, errors="coerce").replace([np.inf, -np.inf], np.nan)
@@ -151,8 +154,9 @@ def compute_kyle_lambda_proxy(
     Returns:
         Series of price impact sensitivity proxy.
     """
-    if window < 1:
+    if isinstance(window, bool) or not isinstance(window, numbers.Integral) or int(window) < 1:
         raise ValueError(f"Kyle lambda window must be >= 1, got {window}.")
+    window = int(window)
 
     clean_v = pd.to_numeric(volumes, errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0).fillna(0.0)
     min_p_k = max(1, min(window, 5))
@@ -182,8 +186,9 @@ def evaluate_liquidity_profile(
     Returns:
         LiquidityReceipt with Amihud illiquidity, Corwin-Schultz spread %, and regime status.
     """
-    if window < 1:
+    if isinstance(window, bool) or not isinstance(window, numbers.Integral) or int(window) < 1:
         raise ValueError(f"Liquidity window must be >= 1, got {window}.")
+    window = int(window)
 
     n = len(df)
     if n < 15:
@@ -205,6 +210,7 @@ def evaluate_liquidity_profile(
 
     clean = df.sort_values("session_date").reset_index(drop=True) if "session_date" in df.columns else df.reset_index(drop=True)
     prices = pd.to_numeric(clean[price_col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    prices = prices.where(prices > 0.0, np.nan)
     returns = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).fillna(0.0)
     volumes = (
         pd.to_numeric(clean["volume"], errors="coerce").replace([np.inf, -np.inf], np.nan).clip(lower=0.0).fillna(0.0)

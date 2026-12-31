@@ -11,6 +11,7 @@ Implements shift-invariant Maximal Overlap Discrete Wavelet Transform (MODWT):
 from dataclasses import asdict, dataclass
 import hmac
 import math
+import numbers
 from typing import Any, Dict, List, Tuple, Union
 import numpy as np
 import pandas as pd
@@ -84,9 +85,12 @@ def compute_modwt_decomposition(
     Returns:
         Tuple of (details_dict, approximation_array) where details_dict maps scale j -> W_j.
     """
-    if levels < 1:
+    if isinstance(levels, bool) or not isinstance(levels, numbers.Integral) or int(levels) < 1:
         raise ValueError(f"Wavelet decomposition levels must be >= 1, got {levels}.")
+    levels = int(levels)
 
+    if isinstance(series, pd.Series) and isinstance(series.index, pd.DatetimeIndex) and not series.index.is_monotonic_increasing:
+        series = series.sort_index()
     arr = np.asarray(series, dtype=float)
     clean = np.where(np.isfinite(arr), arr, 0.0)
     n = len(clean)
@@ -140,9 +144,12 @@ def denoise_wavelet_series(
     Returns:
         Tuple of (denoised_series, sigma_hat, universal_threshold).
     """
-    if levels < 1:
+    if isinstance(levels, bool) or not isinstance(levels, numbers.Integral) or int(levels) < 1:
         raise ValueError(f"Wavelet denoising levels must be >= 1, got {levels}.")
+    levels = int(levels)
 
+    if isinstance(series, pd.Series) and isinstance(series.index, pd.DatetimeIndex) and not series.index.is_monotonic_increasing:
+        series = series.sort_index()
     arr = np.asarray(series, dtype=float)
     clean = np.where(np.isfinite(arr), arr, 0.0)
     n = len(clean)
@@ -252,8 +259,9 @@ def evaluate_wavelet_profile(
         WaveletReceipt with complete multiscale metrics and cryptographic digest.
     """
     clean_ticker = validate_ticker(ticker)
-    if levels < 1:
+    if isinstance(levels, bool) or not isinstance(levels, numbers.Integral) or int(levels) < 1:
         raise ValueError(f"Wavelet decomposition levels must be >= 1, got {levels}.")
+    levels = int(levels)
 
     if df.empty or len(df) < 8:
         return WaveletReceipt(
