@@ -7,6 +7,7 @@ to be considered practically useful.
 
 from datetime import datetime
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, Optional
 import pandas as pd
@@ -103,14 +104,22 @@ class PersistenceBaselineModel:
         Uses exchange_calendars to resolve the exact target trading session date.
         """
         clean_exchange = validate_exchange(exchange)
-        if horizon_sessions < 1:
+        if (
+            isinstance(horizon_sessions, bool)
+            or not isinstance(horizon_sessions, numbers.Integral)
+            or int(horizon_sessions) < 1
+        ):
             raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
+        horizon_sessions = int(horizon_sessions)
 
         clean_ticker = validate_ticker(ticker)
         cfg = SUPPORTED_EXCHANGES[clean_exchange]
         df = get_observations(clean_ticker, db_path=db_path)
         if df.empty:
             raise ValueError(f"No market observations found in database for ticker '{clean_ticker}'.")
+
+        if "session_date" in df.columns:
+            df = df.sort_values("session_date").reset_index(drop=True)
 
         latest_obs = df.iloc[-1]
         origin_session = str(latest_obs["session_date"])
@@ -132,7 +141,7 @@ class PersistenceBaselineModel:
         if len(future_sessions) >= horizon_sessions:
             target_ts = future_sessions[horizon_sessions - 1]
         else:
-            target_ts = calendar.next_session(origin_ts)
+            target_ts = origin_ts + pd.Timedelta(days=horizon_sessions)
 
         target_date_str = target_ts.strftime("%Y-%m-%d")
 

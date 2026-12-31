@@ -10,6 +10,7 @@ preventing the compounding errors inherent to recursive auto-regressive steps.
 """
 
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, Union
 import joblib
@@ -54,7 +55,9 @@ class MultiHorizonForecaster:
         **model_kwargs: Any,
     ):
         self.model_family = validate_model_family(model_family)
-        self.alpha = alpha
+        if isinstance(alpha, bool) or not isinstance(alpha, numbers.Real) or not math.isfinite(alpha) or alpha < 0.0:
+            raise ValueError(f"alpha must be finite and >= 0, got {alpha}.")
+        self.alpha = float(alpha)
         self.model_version = model_version
         self.include_microstructure = bool(include_microstructure)
         self.model_kwargs = model_kwargs
@@ -182,7 +185,12 @@ class MultiHorizonForecaster:
 
         ticker = validate_ticker(ticker)
         exchange = validate_exchange(exchange)
-        if not math.isfinite(confidence_level) or not (0.0 < float(confidence_level) < 1.0):
+        if (
+            isinstance(confidence_level, bool)
+            or not isinstance(confidence_level, numbers.Real)
+            or not math.isfinite(confidence_level)
+            or not (0.0 < float(confidence_level) < 1.0)
+        ):
             raise ValueError(f"confidence_level must be strictly between 0 and 1, got {confidence_level}")
 
         cfg = SUPPORTED_EXCHANGES[exchange]
@@ -320,10 +328,12 @@ class MultiHorizonForecaster:
         step_size: int = 1,
     ) -> Dict[str, Dict[str, Any]]:
         """Perform purged expanding-window walk-forward evaluations for each horizon."""
-        if min_train_sessions < 10:
+        if isinstance(min_train_sessions, bool) or not isinstance(min_train_sessions, numbers.Integral) or int(min_train_sessions) < 10:
             raise ValueError(f"min_train_sessions must be >= 10, got {min_train_sessions}.")
-        if step_size < 1:
+        if isinstance(step_size, bool) or not isinstance(step_size, numbers.Integral) or int(step_size) < 1:
             raise ValueError(f"step_size must be >= 1, got {step_size}.")
+        min_train_sessions = int(min_train_sessions)
+        step_size = int(step_size)
 
         base_feature_df, feat_cols = build_feature_matrix(
             df,
@@ -477,6 +487,8 @@ class MultiHorizonForecaster:
                     f"Cryptographic signature check failed or missing .sig for {meta_file}"
                 )
             meta = joblib.load(meta_file)
+            if not isinstance(meta, dict):
+                raise ValueError(f"Invalid or corrupted metadata artifact: {meta_file}")
             model_family = meta.get("model_family", "linear")
             model_version = meta.get("model_version", "1.0.0")
             alpha = meta.get("alpha", 1.0)
@@ -505,6 +517,13 @@ class MultiHorizonForecaster:
 
 
         for h_key in instance.horizons_map.keys():
-            instance.models[h_key] = forecaster_cls.load(path / f"{h_key}.joblib", base_dir=path)
+            if forecaster_cls is StackingForecaster:
+                instance.models[h_key] = forecaster_cls.load(path / f"{h_key}.joblib", base_dir=path)
+            else:
+                instance.models[h_key] = forecaster_cls.load(
+                    path / f"{h_key}.joblib",
+                    verify_signature=verify_signature,
+                    base_dir=path,
+                )
         instance.is_fitted = True
         return instance
