@@ -51,6 +51,10 @@ class RegimeAdaptiveForecaster(BaseForecaster):
             for reg_name, pair in regime_weights.items():
                 if len(pair) != 2:
                     raise ValueError(f"Regime weights for '{reg_name}' must be a 2-tuple, got {pair}.")
+                if isinstance(pair[0], bool) or isinstance(pair[1], bool):
+                    raise ValueError(
+                        f"Regime weights for '{reg_name}' must be finite, non-negative numbers (not bool), got {pair}."
+                    )
                 w0, w1 = float(pair[0]), float(pair[1])
                 if not (math.isfinite(w0) and math.isfinite(w1)) or w0 < 0.0 or w1 < 0.0 or (w0 + w1) <= 0.0:
                     raise ValueError(
@@ -282,8 +286,9 @@ class RegimeAdaptiveForecaster(BaseForecaster):
         regime = self.classify_regime(X_sample)
         w_lin, w_gb = self.get_regime_weights(regime)
 
-        lin_attr = self.linear_model.explain_forecast(X_sample)
-        gb_attr = self.gb_model.explain_forecast(X_sample)
+        X_for_submodels = X_sample.to_frame().T if isinstance(X_sample, pd.Series) else X_sample
+        lin_attr = self.linear_model.explain_forecast(X_for_submodels)
+        gb_attr = self.gb_model.explain_forecast(X_for_submodels)
 
         all_keys = set(lin_attr.keys()).union(set(gb_attr.keys()))
         blended_attr: Dict[str, float] = {}
@@ -342,6 +347,13 @@ class RegimeAdaptiveForecaster(BaseForecaster):
                 )
 
         payload = joblib.load(target_path)
+        if (
+            not isinstance(payload, dict)
+            or not {"linear_model", "gb_model"}.issubset(payload)
+            or payload["linear_model"] is None
+            or payload["gb_model"] is None
+        ):
+            raise ValueError(f"Invalid or corrupted RegimeAdaptiveForecaster artifact: {target_path}")
         instance = cls(
             linear_forecaster=payload.get("linear_model"),
             gb_forecaster=payload.get("gb_model"),

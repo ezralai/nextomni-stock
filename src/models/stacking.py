@@ -6,6 +6,7 @@ Implements the Super Learner / Stacking Regressor framework (Breiman 1996; van d
 - Asymptotically guaranteed to perform as well as or strictly better than any individual base model.
 """
 
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import joblib
@@ -35,13 +36,15 @@ class StackingForecaster(BaseForecaster):
         super().__init__(model_version=model_version)
         self.linear_model = linear_forecaster or LinearRegressionForecaster(model_version=model_version)
         self.gb_model = gb_forecaster or GradientBoostingForecaster(model_version=model_version)
-        if n_splits < 1:
+        if isinstance(n_splits, bool) or not isinstance(n_splits, numbers.Integral) or int(n_splits) < 1:
             raise ValueError(f"n_splits must be >= 1, got {n_splits}.")
-        if min_fold_size < 1:
+        if isinstance(min_fold_size, bool) or not isinstance(min_fold_size, numbers.Integral) or int(min_fold_size) < 1:
             raise ValueError(f"min_fold_size must be >= 1, got {min_fold_size}.")
+        if isinstance(purge_gap, bool) or not isinstance(purge_gap, numbers.Integral) or int(purge_gap) < 0:
+            raise ValueError(f"purge_gap must be >= 0, got {purge_gap}.")
         self.n_splits = int(n_splits)
         self.min_fold_size = int(min_fold_size)
-        self.purge_gap = max(0, int(purge_gap))
+        self.purge_gap = int(purge_gap)
         self.weights: Tuple[float, float] = (0.50, 0.50)
         self.oof_rmse: Optional[float] = None
         self.residual_std_: float = 0.015
@@ -145,7 +148,11 @@ class StackingForecaster(BaseForecaster):
         # Convert price target to percentage returns
         target_returns = (y_arr - p_arr) / np.maximum(p_arr, 1e-6)
 
-        eff_purge = self.purge_gap if purge_gap is None else max(0, int(purge_gap))
+        if purge_gap is not None and (
+            isinstance(purge_gap, bool) or not isinstance(purge_gap, numbers.Integral) or int(purge_gap) < 0
+        ):
+            raise ValueError(f"purge_gap must be >= 0, got {purge_gap}.")
+        eff_purge = self.purge_gap if purge_gap is None else int(purge_gap)
         first_val_idx = self.min_fold_size + eff_purge
 
         # Generate leak-free purged out-of-fold predictions using chronological expanding folds
@@ -329,6 +336,13 @@ class StackingForecaster(BaseForecaster):
             raise SecurityValidationError(f"HMAC integrity verification failed for {path} — tampering detected!")
 
         payload = joblib.load(path)
+        if (
+            not isinstance(payload, dict)
+            or not {"linear_model", "gb_model", "weights"}.issubset(payload)
+            or payload["linear_model"] is None
+            or payload["gb_model"] is None
+        ):
+            raise ValueError(f"Invalid or corrupted StackingForecaster artifact: {path}")
         instance = cls(
             linear_forecaster=payload.get("linear_model"),
             gb_forecaster=payload.get("gb_model"),

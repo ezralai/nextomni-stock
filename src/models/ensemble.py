@@ -5,6 +5,7 @@ using leak-free out-of-fold training fold cross-predictions, achieving lower var
 and superior risk-adjusted alpha across market regimes.
 """
 
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 import joblib
@@ -37,6 +38,8 @@ class ConvexEnsembleForecaster(BaseForecaster):
         if weights is not None:
             if len(weights) != 2:
                 raise ValueError(f"weights must be a 2-tuple (w_linear, w_gb), got {weights}.")
+            if isinstance(weights[0], bool) or isinstance(weights[1], bool):
+                raise ValueError(f"weights must be finite, non-negative numbers (not bool), got {weights}.")
             w0, w1 = float(weights[0]), float(weights[1])
             if not (np.isfinite(w0) and np.isfinite(w1)) or w0 < 0.0 or w1 < 0.0 or (w0 + w1) <= 0.0:
                 raise ValueError(f"weights must be finite, non-negative, and sum to > 0, got {weights}.")
@@ -44,8 +47,12 @@ class ConvexEnsembleForecaster(BaseForecaster):
             self.weights = (w0 / w_sum, w1 / w_sum)
         else:
             self.weights = (0.5, 0.5)
-        self.n_splits = max(2, int(n_splits))
-        self.purge_gap = max(0, int(purge_gap))
+        if isinstance(n_splits, bool) or not isinstance(n_splits, numbers.Integral) or int(n_splits) < 2:
+            raise ValueError(f"n_splits must be an integer >= 2, got {n_splits}.")
+        if isinstance(purge_gap, bool) or not isinstance(purge_gap, numbers.Integral) or int(purge_gap) < 0:
+            raise ValueError(f"purge_gap must be an integer >= 0, got {purge_gap}.")
+        self.n_splits = int(n_splits)
+        self.purge_gap = int(purge_gap)
         self.residual_std_: float = 0.015
 
     @property
@@ -87,7 +94,11 @@ class ConvexEnsembleForecaster(BaseForecaster):
             raise ValueError("No valid finite training observations with positive p_origin.")
 
         target_returns = (y_arr - p_arr) / np.maximum(p_arr, 1e-6)
-        eff_purge = self.purge_gap if purge_gap is None else max(0, int(purge_gap))
+        if purge_gap is not None and (
+            isinstance(purge_gap, bool) or not isinstance(purge_gap, numbers.Integral) or int(purge_gap) < 0
+        ):
+            raise ValueError(f"purge_gap must be an integer >= 0, got {purge_gap}.")
+        eff_purge = self.purge_gap if purge_gap is None else int(purge_gap)
         min_fold_size = max(10, min(20, n_samples // 3))
         first_val_idx = min_fold_size + eff_purge
 
@@ -288,6 +299,13 @@ class ConvexEnsembleForecaster(BaseForecaster):
                 )
 
         payload = joblib.load(path)
+        if (
+            not isinstance(payload, dict)
+            or not {"linear_model", "gb_model", "weights"}.issubset(payload)
+            or payload["linear_model"] is None
+            or payload["gb_model"] is None
+        ):
+            raise ValueError(f"Invalid or corrupted ConvexEnsembleForecaster artifact: {path}")
         instance = cls(
             linear_forecaster=payload["linear_model"],
             gb_forecaster=payload["gb_model"],
