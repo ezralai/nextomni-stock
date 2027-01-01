@@ -87,6 +87,12 @@ def screen_asset_universe(
             continue
 
         sorted_obs = obs_df.sort_values("session_date", ascending=True).reset_index(drop=True)
+        try:
+            raw_latest_price = float(sorted_obs.iloc[-1][PRICE_COLUMN])
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(raw_latest_price) or raw_latest_price <= 0.0:
+            continue
 
         # Build feature matrix
         try:

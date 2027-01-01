@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 import hmac
 import itertools
 import math
+import numbers
 from typing import Any, Dict, List, Tuple
 
 import numpy as np
@@ -102,10 +103,19 @@ def get_train_test_purged_embargoed_indices(
     Returns:
         Tuple of (train_indices, test_indices, num_purged_or_embargoed_samples).
     """
+    if isinstance(n_samples, bool) or not isinstance(n_samples, numbers.Integral):
+        raise ValueError(f"n_samples must be an integer, got {n_samples!r}.")
+    n_samples = int(n_samples)
     if n_samples < 1:
         raise ValueError(f"n_samples must be >= 1, got {n_samples}.")
+    if isinstance(horizon_sessions, bool) or not isinstance(horizon_sessions, numbers.Integral):
+        raise ValueError(f"horizon_sessions must be an integer, got {horizon_sessions!r}.")
+    horizon_sessions = int(horizon_sessions)
     if horizon_sessions < 1:
         raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}.")
+    if isinstance(embargo_sessions, bool) or not isinstance(embargo_sessions, numbers.Integral):
+        raise ValueError(f"embargo_sessions must be an integer, got {embargo_sessions!r}.")
+    embargo_sessions = int(embargo_sessions)
     if embargo_sessions < 0:
         raise ValueError(f"embargo_sessions must be >= 0, got {embargo_sessions}.")
 
@@ -158,18 +168,37 @@ def generate_combinatorial_splits(
     Returns:
         List of fold dicts containing train_indices, test_indices, and test_group_ids.
     """
+    if isinstance(n_samples, bool) or not isinstance(n_samples, numbers.Integral):
+        raise ValueError(f"n_samples must be an integer, got {n_samples!r}")
+    n_samples = int(n_samples)
     if n_samples < 60:
         raise ValueError(f"Insufficient samples ({n_samples}) for CPCV splitting, need at least 60")
+    if isinstance(num_groups, bool) or not isinstance(num_groups, numbers.Integral):
+        raise ValueError(f"num_groups must be an integer, got {num_groups!r}")
+    num_groups = int(num_groups)
     if num_groups < 2:
         raise ValueError(f"num_groups must be >= 2, got {num_groups}")
+    if isinstance(test_groups, bool) or not isinstance(test_groups, numbers.Integral):
+        raise ValueError(f"test_groups must be an integer, got {test_groups!r}")
+    test_groups = int(test_groups)
     if test_groups < 1:
         raise ValueError(f"test_groups must be >= 1, got {test_groups}")
     if test_groups >= num_groups:
         raise ValueError(f"test_groups ({test_groups}) must be strictly less than num_groups ({num_groups})")
+    if isinstance(horizon_sessions, bool) or not isinstance(horizon_sessions, numbers.Integral):
+        raise ValueError(f"horizon_sessions must be an integer, got {horizon_sessions!r}")
+    horizon_sessions = int(horizon_sessions)
     if horizon_sessions < 1:
         raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
-    if not math.isfinite(embargo_pct) or embargo_pct < 0.0 or embargo_pct >= 1.0:
-        raise ValueError(f"embargo_pct must be finite and in [0.0, 1.0), got {embargo_pct}")
+    if (
+        isinstance(embargo_pct, bool)
+        or not isinstance(embargo_pct, numbers.Real)
+        or not math.isfinite(float(embargo_pct))
+        or float(embargo_pct) < 0.0
+        or float(embargo_pct) >= 1.0
+    ):
+        raise ValueError(f"embargo_pct must be finite and in [0.0, 1.0), got {embargo_pct!r}")
+    embargo_pct = float(embargo_pct)
 
     embargo_sessions = max(1, int(math.floor(embargo_pct * float(n_samples))))
 
@@ -261,9 +290,33 @@ def evaluate_cpcv_profile(
         CpcvReceipt with complete combinatorial metrics and PBO diagnosis.
     """
     clean_ticker = validate_ticker(ticker)
-    assert_finite_number(horizon_sessions, "horizon_sessions")
-    assert_finite_number(num_groups, "num_groups")
-    assert_finite_number(test_groups, "test_groups")
+    if isinstance(horizon_sessions, bool) or not isinstance(horizon_sessions, numbers.Integral):
+        raise ValueError(f"horizon_sessions must be an integer, got {horizon_sessions!r}.")
+    horizon_sessions = int(horizon_sessions)
+    if horizon_sessions < 1:
+        raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}.")
+    if isinstance(num_groups, bool) or not isinstance(num_groups, numbers.Integral):
+        raise ValueError(f"num_groups must be an integer, got {num_groups!r}.")
+    num_groups = int(num_groups)
+    if num_groups < 2:
+        raise ValueError(f"num_groups must be >= 2, got {num_groups}.")
+    if isinstance(test_groups, bool) or not isinstance(test_groups, numbers.Integral):
+        raise ValueError(f"test_groups must be an integer, got {test_groups!r}.")
+    test_groups = int(test_groups)
+    if test_groups < 1:
+        raise ValueError(f"test_groups must be >= 1, got {test_groups}.")
+    if (
+        isinstance(embargo_pct, bool)
+        or not isinstance(embargo_pct, numbers.Real)
+        or not math.isfinite(float(embargo_pct))
+        or float(embargo_pct) < 0.0
+        or float(embargo_pct) >= 1.0
+    ):
+        raise ValueError(f"embargo_pct must be finite and in [0.0, 1.0), got {embargo_pct!r}.")
+    if isinstance(alpha, bool) or not isinstance(alpha, numbers.Real):
+        raise ValueError(f"Ridge regularization alpha must be a finite real > 0, got {alpha!r}.")
+    embargo_pct = float(embargo_pct)
+    alpha = float(alpha)
     assert_finite_number(alpha, "alpha")
     if alpha <= 0.0:
         raise ValueError(f"Ridge regularization alpha must be > 0, got {alpha}.")
@@ -272,7 +325,12 @@ def evaluate_cpcv_profile(
     feature_df, feat_cols = build_feature_matrix(
         df, include_target=True, horizon_sessions=horizon_sessions
     )
-    valid_df = feature_df.dropna(subset=["target_price"]).copy().reset_index(drop=True)
+    origin_col = PRICE_COLUMN if PRICE_COLUMN in feature_df.columns else "close"
+    valid_df = feature_df.dropna(subset=["target_price", origin_col]).copy()
+    valid_origin = pd.to_numeric(valid_df[origin_col], errors="coerce").to_numpy(dtype=float)
+    valid_target = pd.to_numeric(valid_df["target_price"], errors="coerce").to_numpy(dtype=float)
+    pos_finite_mask = np.isfinite(valid_origin) & (valid_origin > 0.0) & np.isfinite(valid_target)
+    valid_df = valid_df.loc[pos_finite_mask].reset_index(drop=True)
     n_samples = len(valid_df)
 
     if n_samples < 80:
@@ -294,7 +352,6 @@ def evaluate_cpcv_profile(
 
     x_all = valid_df[feat_cols].values
     y_all = valid_df["target_price"].values
-    origin_col = PRICE_COLUMN if PRICE_COLUMN in valid_df.columns else "close"
     origin_prices = valid_df[origin_col].values
 
     fold_model_maes: List[float] = []

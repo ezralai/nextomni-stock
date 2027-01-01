@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hmac
 import math
+import numbers
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -101,6 +102,9 @@ def compute_sharpe_standard_error(
     Returns:
         Standard error sigma_{SR} > 0.
     """
+    if isinstance(n_sessions, bool) or not isinstance(n_sessions, numbers.Integral):
+        raise ValueError(f"n_sessions must be an integer, got {n_sessions!r}.")
+    n_sessions = int(n_sessions)
     if n_sessions <= 2:
         return 1.0
 
@@ -161,7 +165,15 @@ def compute_expected_maximum_sharpe(
     Returns:
         Expected maximum daily Sharpe ratio under multiple testing.
     """
-    n = max(1, int(num_trials))
+    if isinstance(num_trials, bool) or not isinstance(num_trials, numbers.Integral) or int(num_trials) < 1:
+        raise ValueError(f"num_trials must be an integer >= 1, got {num_trials!r}.")
+    if isinstance(trial_variance, bool) or not isinstance(trial_variance, numbers.Real):
+        raise ValueError(f"trial_variance must be a real number, got {trial_variance!r}.")
+    if isinstance(benchmark_sr_daily, bool) or not isinstance(benchmark_sr_daily, numbers.Real):
+        raise ValueError(f"benchmark_sr_daily must be a real number, got {benchmark_sr_daily!r}.")
+    n = int(num_trials)
+    trial_variance = float(trial_variance)
+    benchmark_sr_daily = float(benchmark_sr_daily)
     if n <= 1 or not math.isfinite(trial_variance) or trial_variance <= 1e-12:
         return benchmark_sr_daily
 
@@ -234,8 +246,14 @@ def compute_min_track_record_length(
         Minimum number of trading sessions required for statistical significance at (1 - alpha),
         or float('inf') if observed_sr <= benchmark_sr.
     """
-    if not math.isfinite(alpha) or not (0.0 < alpha < 1.0):
-        raise ValueError(f"alpha must be finite and strictly in (0, 1), got {alpha}.")
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, numbers.Real)
+        or not math.isfinite(float(alpha))
+        or not (0.0 < float(alpha) < 1.0)
+    ):
+        raise ValueError(f"alpha must be finite and strictly in (0, 1), got {alpha!r}.")
+    alpha = float(alpha)
     if not (
         math.isfinite(observed_sr_daily)
         and math.isfinite(benchmark_sr_daily)
@@ -279,8 +297,28 @@ def evaluate_deflated_sharpe_profile(
         DeflatedSharpeReceipt containing non-normality metrics, PSR, DSR, and MinTRL.
     """
     clean_ticker = validate_ticker(ticker)
-    assert_finite_number(num_trials, "num_trials")
+    if isinstance(num_trials, bool) or not isinstance(num_trials, numbers.Integral) or int(num_trials) < 1:
+        raise ValueError(f"num_trials must be an integer >= 1, got {num_trials!r}.")
+    if isinstance(benchmark_sharpe_ann, bool) or not isinstance(benchmark_sharpe_ann, numbers.Real):
+        raise ValueError(f"benchmark_sharpe_ann must be a finite real number, got {benchmark_sharpe_ann!r}.")
+    if isinstance(risk_free_rate_ann, bool) or not isinstance(risk_free_rate_ann, numbers.Real):
+        raise ValueError(f"risk_free_rate_ann must be a finite real > -1.0, got {risk_free_rate_ann!r}.")
+    num_trials = int(num_trials)
+    benchmark_sharpe_ann = float(benchmark_sharpe_ann)
+    risk_free_rate_ann = float(risk_free_rate_ann)
     assert_finite_number(benchmark_sharpe_ann, "benchmark_sharpe_ann")
+    assert_finite_number(risk_free_rate_ann, "risk_free_rate_ann")
+    if risk_free_rate_ann <= -1.0:
+        raise ValueError(f"risk_free_rate_ann must be > -1.0, got {risk_free_rate_ann}.")
+    if trial_sr_variance is not None:
+        if (
+            isinstance(trial_sr_variance, bool)
+            or not isinstance(trial_sr_variance, numbers.Real)
+            or not math.isfinite(float(trial_sr_variance))
+            or float(trial_sr_variance) < 0.0
+        ):
+            raise ValueError(f"trial_sr_variance must be finite and >= 0.0, got {trial_sr_variance!r}.")
+        trial_sr_variance = float(trial_sr_variance)
 
     if isinstance(returns, pd.Series):
         s_ret = pd.to_numeric(returns, errors="coerce")
