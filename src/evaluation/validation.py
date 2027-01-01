@@ -5,7 +5,7 @@ baseline benchmarking. Strictly prevents future lookahead leakage.
 """
 
 import math
-from numbers import Integral
+from numbers import Integral, Real
 from typing import Any, Dict
 import numpy as np
 import pandas as pd
@@ -62,8 +62,14 @@ class WalkForwardValidator:
         ):
             raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
         horizon_sessions = int(horizon_sessions)
-        if isinstance(alpha, bool) or not math.isfinite(alpha) or alpha <= 0:
-            raise ValueError(f"alpha must be a finite positive number, got {alpha}")
+        if (
+            isinstance(alpha, bool)
+            or not isinstance(alpha, Real)
+            or not math.isfinite(float(alpha))
+            or float(alpha) <= 0.0
+        ):
+            raise ValueError(f"alpha must be a finite positive number, got {alpha!r}")
+        alpha = float(alpha)
 
         # 1. Build features and align target
         feature_df, feat_cols = build_feature_matrix(

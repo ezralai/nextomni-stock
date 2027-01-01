@@ -10,6 +10,7 @@ Implements benchmark proper scoring rules for continuous and quantile density fo
 
 from dataclasses import asdict, dataclass
 import math
+import numbers
 from typing import Any, Dict, Optional, Union
 import numpy as np
 import pandas as pd
@@ -123,8 +124,14 @@ def calculate_pinball_loss(
     Returns:
         Mean pinball loss across valid observations.
     """
-    if not math.isfinite(quantile) or not (0.0 < quantile < 1.0):
-        raise ValueError(f"Quantile must be in (0, 1), got {quantile}")
+    if (
+        isinstance(quantile, bool)
+        or not isinstance(quantile, numbers.Real)
+        or not math.isfinite(float(quantile))
+        or not (0.0 < float(quantile) < 1.0)
+    ):
+        raise ValueError(f"Quantile must be in (0, 1), got {quantile!r}")
+    quantile = float(quantile)
 
     y, q_hat = np.broadcast_arrays(
         np.atleast_1d(np.asarray(actual, dtype=float)),
@@ -163,10 +170,27 @@ def evaluate_probabilistic_forecasts(
     Returns:
         ProbabilisticEvaluationReceipt summarizing CRPS, Pinball Losses, and Winkler Sharpness.
     """
-    if not math.isfinite(nominal_confidence) or not (0.0 < nominal_confidence < 1.0):
+    if (
+        isinstance(nominal_confidence, bool)
+        or not isinstance(nominal_confidence, numbers.Real)
+        or not math.isfinite(float(nominal_confidence))
+        or not (0.0 < float(nominal_confidence) < 1.0)
+    ):
         raise ValueError(
-            f"nominal_confidence must be finite and strictly in (0, 1), got {nominal_confidence}."
+            f"nominal_confidence must be finite and strictly in (0, 1), got {nominal_confidence!r}."
         )
+    nominal_confidence = float(nominal_confidence)
+
+    if horizon_sessions is not None:
+        if (
+            isinstance(horizon_sessions, bool)
+            or not isinstance(horizon_sessions, numbers.Integral)
+            or int(horizon_sessions) < 1
+        ):
+            raise ValueError(
+                f"horizon_sessions must be a positive integer when provided, got {horizon_sessions!r}."
+            )
+        horizon_sessions = int(horizon_sessions)
 
     if predictions_df.empty:
         return ProbabilisticEvaluationReceipt(
