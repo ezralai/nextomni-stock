@@ -70,9 +70,10 @@ def compute_stock_analytics(df: pd.DataFrame) -> Tuple[pd.DataFrame, StockStatis
         .astype(float)
         .replace([np.inf, -np.inf], np.nan)
     )
+    price_series = price_series.where(price_series > 0.0, np.nan)
     valid_prices = price_series.dropna()
     if len(valid_prices) < 2:
-        raise ValueError("DataFrame must contain at least 2 finite price observations for exploratory analysis.")
+        raise ValueError("DataFrame must contain at least 2 finite price (> 0) observations for exploratory analysis.")
 
     data["daily_return"] = (
         price_series.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
@@ -216,10 +217,11 @@ def generate_eda_figures(df: pd.DataFrame, ticker: str) -> Dict[str, go.Figure]:
         col=1,
     )
     # Volume Bar
+    volume_vals = df["volume"] if "volume" in df.columns else [0.0] * len(df)
     fig_price.add_trace(
         go.Bar(
             x=df["session_date"],
-            y=df["volume"],
+            y=volume_vals,
             name="Volume",
             marker=dict(color="#90A4AE"),
         ),

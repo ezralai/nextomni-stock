@@ -6,6 +6,7 @@ risk-adjusted performance (Annualized Sharpe, Sortino ratio, Drawdown, Profit Fa
 """
 
 from dataclasses import dataclass
+import numbers
 from typing import List, Optional, Union
 import numpy as np
 import pandas as pd
@@ -59,8 +60,18 @@ def calculate_sharpe_ratio(
     Returns:
         Annualized Sharpe ratio (returns 0.0 if standard deviation is zero).
     """
-    if int(periods_per_year) < 1:
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, numbers.Integral):
+        raise ValueError(f"periods_per_year must be an integer >= 1, got {periods_per_year!r}.")
+    periods_per_year = int(periods_per_year)
+    if periods_per_year < 1:
         raise ValueError(f"periods_per_year must be >= 1, got {periods_per_year}.")
+    if (
+        isinstance(risk_free_rate, bool)
+        or not isinstance(risk_free_rate, numbers.Real)
+        or not np.isfinite(float(risk_free_rate))
+    ):
+        raise ValueError(f"risk_free_rate must be a finite real number, got {risk_free_rate!r}.")
+    risk_free_rate = float(risk_free_rate)
     arr = np.asarray(returns, dtype=float)
     clean = arr[np.isfinite(arr)]
     if len(clean) < 2:
@@ -91,8 +102,18 @@ def calculate_sortino_ratio(
     Returns:
         Annualized Sortino ratio (returns 0.0 if downside deviation is zero).
     """
-    if int(periods_per_year) < 1:
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, numbers.Integral):
+        raise ValueError(f"periods_per_year must be an integer >= 1, got {periods_per_year!r}.")
+    periods_per_year = int(periods_per_year)
+    if periods_per_year < 1:
         raise ValueError(f"periods_per_year must be >= 1, got {periods_per_year}.")
+    if (
+        isinstance(target_return, bool)
+        or not isinstance(target_return, numbers.Real)
+        or not np.isfinite(float(target_return))
+    ):
+        raise ValueError(f"target_return must be a finite real number, got {target_return!r}.")
+    target_return = float(target_return)
     arr = np.asarray(returns, dtype=float)
     clean = arr[np.isfinite(arr)]
     if len(clean) < 2:
@@ -212,18 +233,49 @@ def run_forecast_backtest(
     valid_sizing = {"fixed", "vol_target", "half_kelly"}
     if sizing_mode not in valid_sizing:
         raise ValueError(f"Invalid sizing_mode '{sizing_mode}'. Must be one of {sorted(list(valid_sizing))}")
-    if int(horizon_sessions) < 1:
+    if isinstance(horizon_sessions, bool) or not isinstance(horizon_sessions, numbers.Integral):
+        raise ValueError(f"horizon_sessions must be an integer >= 1, got {horizon_sessions!r}")
+    horizon_sessions = int(horizon_sessions)
+    if horizon_sessions < 1:
         raise ValueError(f"horizon_sessions must be >= 1, got {horizon_sessions}")
-    if int(min_train_sessions) < 10:
+    if isinstance(min_train_sessions, bool) or not isinstance(min_train_sessions, numbers.Integral):
+        raise ValueError(f"min_train_sessions must be an integer >= 10, got {min_train_sessions!r}")
+    min_train_sessions = int(min_train_sessions)
+    if min_train_sessions < 10:
         raise ValueError(f"min_train_sessions must be >= 10, got {min_train_sessions}")
-    if not np.isfinite(fee_bps) or float(fee_bps) < 0.0:
-        raise ValueError(f"fee_bps must be finite and >= 0, got {fee_bps}")
-    if not np.isfinite(threshold_return_bps):
-        raise ValueError(f"threshold_return_bps must be finite, got {threshold_return_bps}")
-    if not np.isfinite(target_annual_vol) or float(target_annual_vol) <= 0.0:
-        raise ValueError(f"target_annual_vol must be finite and > 0, got {target_annual_vol}")
-    if not np.isfinite(max_leverage) or float(max_leverage) <= 0.0:
-        raise ValueError(f"max_leverage must be finite and > 0, got {max_leverage}")
+    if (
+        isinstance(fee_bps, bool)
+        or not isinstance(fee_bps, numbers.Real)
+        or not np.isfinite(float(fee_bps))
+        or float(fee_bps) < 0.0
+    ):
+        raise ValueError(f"fee_bps must be finite and >= 0, got {fee_bps!r}")
+    if (
+        isinstance(threshold_return_bps, bool)
+        or not isinstance(threshold_return_bps, numbers.Real)
+        or not np.isfinite(float(threshold_return_bps))
+    ):
+        raise ValueError(f"threshold_return_bps must be finite, got {threshold_return_bps!r}")
+    if (
+        isinstance(target_annual_vol, bool)
+        or not isinstance(target_annual_vol, numbers.Real)
+        or not np.isfinite(float(target_annual_vol))
+        or float(target_annual_vol) <= 0.0
+    ):
+        raise ValueError(f"target_annual_vol must be finite and > 0, got {target_annual_vol!r}")
+    if (
+        isinstance(max_leverage, bool)
+        or not isinstance(max_leverage, numbers.Real)
+        or not np.isfinite(float(max_leverage))
+        or float(max_leverage) <= 0.0
+    ):
+        raise ValueError(f"max_leverage must be finite and > 0, got {max_leverage!r}")
+    fee_bps = float(fee_bps)
+    threshold_return_bps = float(threshold_return_bps)
+    target_annual_vol = float(target_annual_vol)
+    max_leverage = float(max_leverage)
+    if "session_date" not in df.columns:
+        raise ValueError("DataFrame must contain 'session_date' column for walk-forward backtest.")
     valid_family = validate_model_family(model_family) if forecaster is None else model_family
     data = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
     n_total = len(data)
