@@ -7,7 +7,7 @@ and price reconciliation as soon as market trading sessions close.
 from datetime import datetime
 import logging
 import math
-from numbers import Integral
+from numbers import Integral, Real
 from pathlib import Path
 import time
 from typing import Any, Dict, Optional
@@ -31,13 +31,14 @@ class EvaluationDaemon:
     ):
         if (
             isinstance(poll_interval_seconds, bool)
-            or not math.isfinite(poll_interval_seconds)
-            or poll_interval_seconds < 0
+            or not isinstance(poll_interval_seconds, Real)
+            or not math.isfinite(float(poll_interval_seconds))
+            or float(poll_interval_seconds) < 0
         ):
-            raise ValueError(f"poll_interval_seconds must be >= 0, got {poll_interval_seconds}")
+            raise ValueError(f"poll_interval_seconds must be >= 0, got {poll_interval_seconds!r}")
         self.db_path = db_path or DATABASE_PATH
         self.tracker = PredictionTracker(provider=provider, db_path=self.db_path)
-        self.poll_interval = poll_interval_seconds
+        self.poll_interval = float(poll_interval_seconds)
 
     def check_exchange_sessions(self) -> Dict[str, Dict[str, Any]]:
         """Query real-time operational status for all supported exchanges."""
@@ -96,8 +97,14 @@ class EvaluationDaemon:
     ) -> None:
         """Run continuous monitoring loop until interrupted or max iterations reached."""
         interval = self.poll_interval if interval_seconds is None else interval_seconds
-        if isinstance(interval, bool) or not math.isfinite(interval) or interval < 0:
-            raise ValueError(f"interval_seconds must be >= 0, got {interval}")
+        if (
+            isinstance(interval, bool)
+            or not isinstance(interval, Real)
+            or not math.isfinite(float(interval))
+            or float(interval) < 0
+        ):
+            raise ValueError(f"interval_seconds must be >= 0, got {interval!r}")
+        interval = float(interval)
         if max_iterations is not None and (
             isinstance(max_iterations, bool)
             or not isinstance(max_iterations, Integral)

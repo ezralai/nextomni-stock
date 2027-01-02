@@ -74,6 +74,8 @@ class PredictionTracker:
         val_exchange = validate_exchange(exchange)
         val_origin_session = validate_session_date(forecast_origin_session)
         val_target_session = validate_session_date(target_session_date)
+        if isinstance(origin_price, bool) or isinstance(predicted_price, bool):
+            raise SecurityValidationError("origin_price and predicted_price must be numeric, not bool.")
         val_origin_price = assert_finite_number(origin_price, "origin_price")
         val_predicted_price = assert_finite_number(predicted_price, "predicted_price")
         if val_origin_price <= 0 or val_predicted_price <= 0:
@@ -97,6 +99,10 @@ class PredictionTracker:
         if not isinstance(model_version, str) or not model_version.strip():
             raise SecurityValidationError("model_version must be a non-empty string.")
 
+        if isinstance(lower_bound, bool):
+            raise SecurityValidationError(f"lower_bound must be numeric, not bool: {lower_bound!r}")
+        if isinstance(upper_bound, bool):
+            raise SecurityValidationError(f"upper_bound must be numeric, not bool: {upper_bound!r}")
         val_lower = assert_finite_number(lower_bound, "lower_bound") if lower_bound is not None else None
         val_upper = assert_finite_number(upper_bound, "upper_bound") if upper_bound is not None else None
         if val_lower is not None and val_lower <= 0:
@@ -108,6 +114,10 @@ class PredictionTracker:
                 f"lower_bound ({val_lower}) cannot exceed upper_bound ({val_upper})."
             )
 
+        if isinstance(confidence_level, bool):
+            raise SecurityValidationError(
+                f"confidence_level must be strictly between 0 and 1, got {confidence_level!r}"
+            )
         val_conf = assert_finite_number(confidence_level, "confidence_level") if confidence_level is not None else None
         if val_conf is not None and not (0.0 < val_conf < 1.0):
             raise SecurityValidationError(
@@ -166,11 +176,21 @@ class PredictionTracker:
             pred_id = pred["prediction_id"]
             ticker = pred["ticker"]
             exchange = pred["exchange"]
-            target_date = pred["target_session_date"]
-            origin_price = float(pred["origin_price"]) if not pd.isna(pred["origin_price"]) else float("nan")
-            pred_price = float(pred["predicted_price"]) if not pd.isna(pred["predicted_price"]) else float("nan")
+            raw_target_date = pred["target_session_date"]
+            try:
+                target_date = validate_session_date(str(raw_target_date)) if not pd.isna(raw_target_date) else ""
+            except SecurityValidationError:
+                target_date = ""
+            try:
+                origin_price = float(pred["origin_price"]) if not pd.isna(pred["origin_price"]) else float("nan")
+            except (TypeError, ValueError):
+                origin_price = float("nan")
+            try:
+                pred_price = float(pred["predicted_price"]) if not pd.isna(pred["predicted_price"]) else float("nan")
+            except (TypeError, ValueError):
+                pred_price = float("nan")
 
-            if not (
+            if not target_date or not (
                 math.isfinite(origin_price)
                 and origin_price > 0
                 and math.isfinite(pred_price)
@@ -200,8 +220,11 @@ class PredictionTracker:
                 actual_price = None
                 source = "SQLite_Cache"
                 if not obs_df.empty and not pd.isna(obs_df[PRICE_COLUMN].iloc[0]):
-                    actual_price = float(obs_df[PRICE_COLUMN].iloc[0])
-                    source = "SQLite_Cache"
+                    try:
+                        actual_price = float(obs_df[PRICE_COLUMN].iloc[0])
+                        source = "SQLite_Cache"
+                    except (TypeError, ValueError):
+                        actual_price = None
                 else:
                     # 3. Query provider to see if target session is available
                     try:
