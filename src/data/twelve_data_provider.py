@@ -105,15 +105,18 @@ class TwelveDataProvider(BaseMarketDataProvider):
 
         if not self.api_key:
             # Fallback directly when no API key configured
-            fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
+            fb_quote = dict(self.fallback.fetch_latest_quote(clean_ticker, clean_exchange))
             fb_quote["note"] = "Twelve Data API key not configured; using Yahoo Finance fallback."
             return fb_quote
 
         if not self._check_rate_limit():
             # Rate limit reached; fall back transparently
             self.quota_tracker.record_failover()
-            fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
-            fb_quote["note"] = "Twelve Data rate limit (8 req/min) active; using Yahoo Finance fallback."
+            fb_quote = dict(self.fallback.fetch_latest_quote(clean_ticker, clean_exchange))
+            fb_quote["note"] = (
+                f"Twelve Data rate limit ({self.max_requests_per_minute} req/min) active; "
+                "using Yahoo Finance fallback."
+            )
             return fb_quote
 
         symbol = self._resolve_symbol(clean_ticker, clean_exchange)
@@ -126,7 +129,7 @@ class TwelveDataProvider(BaseMarketDataProvider):
             resp = requests.get(url, params=params, headers=headers, timeout=5)
             if resp.status_code != 200:
                 self.quota_tracker.record_failover()
-                fb_quote = self.fallback.fetch_latest_quote(clean_ticker, clean_exchange)
+                fb_quote = dict(self.fallback.fetch_latest_quote(clean_ticker, clean_exchange))
                 fb_quote["note"] = f"Twelve Data HTTP {resp.status_code}; fallback applied."
                 return fb_quote
 
@@ -171,6 +174,16 @@ class TwelveDataProvider(BaseMarketDataProvider):
                 if clean_exchange in SUPPORTED_EXCHANGES
                 else "USD"
             )
+            def _opt_finite_float(val: Any) -> Optional[float]:
+                if val is None or val == "" or isinstance(val, bool):
+                    return None
+                try:
+                    f = float(val)
+                    return f if math.isfinite(f) else None
+                except (TypeError, ValueError):
+                    return None
+
+            opt_vol = _opt_finite_float(data.get("volume"))
             result = {
                 "ticker": clean_ticker,
                 "exchange": clean_exchange,
@@ -179,10 +192,10 @@ class TwelveDataProvider(BaseMarketDataProvider):
                 "previous_close": prev_close,
                 "change": change,
                 "pct_change": pct_change,
-                "open": float(data.get("open", 0.0)) if data.get("open") else None,
-                "high": float(data.get("high", 0.0)) if data.get("high") else None,
-                "low": float(data.get("low", 0.0)) if data.get("low") else None,
-                "volume": int(float(data["volume"])) if data.get("volume") else None,
+                "open": _opt_finite_float(data.get("open")),
+                "high": _opt_finite_float(data.get("high")),
+                "low": _opt_finite_float(data.get("low")),
+                "volume": int(opt_vol) if opt_vol is not None and opt_vol >= 0 else None,
                 "currency": str(data.get("currency") or default_currency),
                 "status": FEED_REALTIME,
                 "provider": self.name,

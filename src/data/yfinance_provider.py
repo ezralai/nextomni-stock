@@ -133,14 +133,22 @@ class YahooFinanceProvider(BaseMarketDataProvider):
 
         # Ensure all required numeric columns are present and clean
         req_cols = ["session_date", "open", "high", "low", "close", "adj_close", "volume"]
-        df = df[req_cols].dropna().copy()
+        if not set(req_cols).issubset(df.columns):
+            return pd.DataFrame(), {"error": "Missing required OHLCV columns from Yahoo Finance", "symbol": symbol}
+        df = df[req_cols].copy()
+        num_cols = ["open", "high", "low", "close", "adj_close", "volume"]
+        for col in num_cols:
+            df[col] = pd.to_numeric(df[col], errors="coerce").replace([float("inf"), float("-inf")], float("nan"))
+        df = df.dropna(subset=req_cols).copy()
+        if df.empty:
+            return pd.DataFrame(), raw_payload
 
         df["open"] = df["open"].astype(float)
         df["high"] = df["high"].astype(float)
         df["low"] = df["low"].astype(float)
         df["close"] = df["close"].astype(float)
         df["adj_close"] = df["adj_close"].astype(float)
-        df["volume"] = df["volume"].astype(int)
+        df["volume"] = df["volume"].clip(lower=0.0).astype(int)
 
         df["data_status"] = FEED_EOD
         df["provider"] = self.name
@@ -234,10 +242,9 @@ class YahooFinanceProvider(BaseMarketDataProvider):
                     return dict(cached[1])
 
         symbol = self._resolve_symbol(clean_ticker, clean_exchange)
-        yf_ticker = yf.Ticker(symbol)
-        info = yf_ticker.fast_info
-
         try:
+            yf_ticker = yf.Ticker(symbol)
+            info = yf_ticker.fast_info
             last_price = float(info.last_price)
             if not math.isfinite(last_price) or last_price <= 0:
                 raise ValueError(f"Non-finite or non-positive last_price: {last_price}")
