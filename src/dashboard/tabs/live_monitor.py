@@ -160,11 +160,18 @@ def render_live_monitor_tab(
                             opt_max_w = st.slider("Max Single-Asset Weight", 0.10, 1.0, 0.40, step=0.05, key="opt_max_w")
 
                         from src.analytics.portfolio import optimize_alpha_portfolio
-                        port_rec = optimize_alpha_portfolio(
-                            screener_records=sc_results,
-                            mode=opt_mode,
-                            max_weight=opt_max_w,
-                        )
+                        try:
+                            port_rec = optimize_alpha_portfolio(
+                                screener_records=sc_results,
+                                mode=opt_mode,
+                                max_weight=opt_max_w,
+                            )
+                        except Exception as port_ex:
+                            st.info(f"Portfolio optimization deferred: {port_ex}")
+                            port_rec = None
+
+                        if port_rec is None:
+                            return
 
                         p_kpi1, p_kpi2, p_kpi3, p_kpi4, p_kpi5 = st.columns(5)
                         p_kpi1.metric("Exp Annual Return", f"{port_rec.expected_annual_return_pct:+.2f}%")
@@ -192,8 +199,12 @@ def render_live_monitor_tab(
                             "Measures extreme downside co-crash probability where diversification breaks down."
                         )
                         from src.analytics.copula import evaluate_universe_tail_dependence
-                        tail_rec = evaluate_universe_tail_dependence(tickers=list(port_rec.weights.keys()), threshold=0.05)
-                        if tail_rec.sample_sessions >= 15:
+                        try:
+                            tail_rec = evaluate_universe_tail_dependence(tickers=list(port_rec.weights.keys()), threshold=0.05)
+                        except Exception as tail_ex:
+                            st.info(f"Tail dependence analysis deferred: {tail_ex}")
+                            tail_rec = None
+                        if tail_rec is not None and tail_rec.sample_sessions >= 15:
                             tk1, tk2, tk3 = st.columns(3)
                             tk1.metric("Market Joint Crash State", tail_rec.market_joint_crash_regime)
                             p1, p2, val = tail_rec.highest_risk_pair

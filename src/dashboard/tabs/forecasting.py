@@ -1,5 +1,6 @@
 """Multi-Horizon Forecasting tab for NextOmni Stock dashboard."""
 
+import math
 from typing import Any, Callable, Dict, List, Tuple
 import pandas as pd
 import plotly.graph_objects as go
@@ -61,8 +62,16 @@ def render_forecasting_tab(
 
     if df_obs.empty:
         st.warning(f"Please synchronize historical data for {selected_ticker} before generating forecasts.")
+    elif PRICE_COLUMN not in df_obs.columns or "session_date" not in df_obs.columns:
+        st.error(f"Observation data for {selected_ticker} is missing required columns ('{PRICE_COLUMN}', 'session_date').")
     else:
-        latest_price = float(df_obs.iloc[-1][PRICE_COLUMN])
+        try:
+            latest_price = float(df_obs.iloc[-1][PRICE_COLUMN])
+        except (TypeError, ValueError):
+            latest_price = float("nan")
+        if not math.isfinite(latest_price) or latest_price <= 0.0:
+            st.warning(f"Latest observation price for {selected_ticker} is invalid ({df_obs.iloc[-1][PRICE_COLUMN]}). Please re-sync.")
+            return
         latest_date = str(df_obs.iloc[-1]["session_date"])
 
         try:
@@ -251,24 +260,28 @@ def render_forecasting_tab(
         col_reg, _ = st.columns([2, 4])
         with col_reg:
             if st.button("📝 Register These Forecasts in Audit Log", use_container_width=True):
-                tracker = PredictionTracker()
-                for h_key, fc in forecasts.items():
-                    tracker.record_prediction(
-                        ticker=selected_ticker,
-                        exchange=selected_exchange,
-                        forecast_origin_session=latest_date,
-                        origin_price=latest_price,
-                        horizon_sessions=fc["horizon_sessions"],
-                        target_session_date=fc["target_session_date"],
-                        predicted_price=fc["predicted_price"],
-                        model_name=f"{selected_model_family.capitalize()}_Direct_{h_key}",
-                        model_version="1.0.0",
-                        lower_bound=fc.get("lower_bound"),
-                        upper_bound=fc.get("upper_bound"),
-                        confidence_level=fc.get("confidence_level"),
-                    )
-                st.success("All 3 horizon forecasts registered to prediction audit database!")
-                st.cache_data.clear()
+                try:
+                    tracker = PredictionTracker()
+                    for h_key, fc in forecasts.items():
+                        tracker.record_prediction(
+                            ticker=selected_ticker,
+                            exchange=selected_exchange,
+                            forecast_origin_session=latest_date,
+                            origin_price=latest_price,
+                            horizon_sessions=fc["horizon_sessions"],
+                            target_session_date=fc["target_session_date"],
+                            predicted_price=fc["predicted_price"],
+                            model_name=f"{selected_model_family.capitalize()}_Direct_{h_key}",
+                            model_version="1.0.0",
+                            lower_bound=fc.get("lower_bound"),
+                            upper_bound=fc.get("upper_bound"),
+                            confidence_level=fc.get("confidence_level"),
+                        )
+                    st.success("All 3 horizon forecasts registered to prediction audit database!")
+                    if hasattr(load_predictions_data, "clear"):
+                        load_predictions_data.clear()
+                except Exception as reg_ex:
+                    st.error(f"Failed to register forecasts in audit log: {reg_ex}")
 
         # Almgren & Chriss (2000) Optimal Execution Schedule
         st.markdown("---")

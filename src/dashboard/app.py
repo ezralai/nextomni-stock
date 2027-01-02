@@ -19,6 +19,7 @@ from src.config import (
 )
 from src.data.db import get_observations, get_predictions, init_db
 from src.data.monitor import MarketMonitorService, MarketQuote
+from src.security.validators import validate_ticker
 
 
 @st.cache_resource
@@ -54,13 +55,15 @@ def load_market_quotes(force_refresh: bool = False) -> List[MarketQuote]:
 @st.cache_data(ttl=60)
 def load_stock_observations(ticker: str, exchange: Optional[str] = None) -> pd.DataFrame:
     """Fetch historical observations dataframe from SQLite."""
-    return get_observations(ticker=ticker)
+    clean_ticker = validate_ticker(ticker)
+    return get_observations(ticker=clean_ticker)
 
 
 @st.cache_data(ttl=15)
 def load_predictions_data(status: Optional[str] = None, ticker: Optional[str] = None) -> pd.DataFrame:
     """Fetch recorded predictions and evaluations from SQLite."""
-    return get_predictions(status=status, ticker=ticker)
+    clean_ticker = validate_ticker(ticker) if ticker else None
+    return get_predictions(status=status, ticker=clean_ticker)
 
 
 # -----------------------------------------------------------------------------
