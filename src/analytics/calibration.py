@@ -6,6 +6,7 @@ Winkler score sharpness evaluation, and historical interval calibration diagnost
 
 from dataclasses import asdict, dataclass
 import math
+import numbers
 from typing import Any, Dict, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
@@ -57,8 +58,15 @@ def calculate_winkler_score(
     Returns:
         Winkler score(s) as float or array matching input shape.
     """
-    if not math.isfinite(alpha) or alpha <= 0.0 or alpha >= 1.0:
-        raise ValueError(f"Alpha must be finite and strictly in (0, 1), got {alpha}")
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, numbers.Real)
+        or not math.isfinite(float(alpha))
+        or float(alpha) <= 0.0
+        or float(alpha) >= 1.0
+    ):
+        raise ValueError(f"Alpha must be finite and strictly in (0, 1), got {alpha!r}")
+    alpha = float(alpha)
 
     is_scalar = np.isscalar(lower) and np.isscalar(upper) and np.isscalar(actual)
 
@@ -95,6 +103,15 @@ def compute_conformal_quantile(
     Returns:
         Conformal margin radius q_hat.
     """
+    if (
+        isinstance(confidence_level, bool)
+        or not isinstance(confidence_level, numbers.Real)
+        or not math.isfinite(float(confidence_level))
+        or not (0.0 < float(confidence_level) < 1.0)
+    ):
+        raise ValueError(f"confidence_level must be finite and strictly in (0, 1), got {confidence_level!r}")
+    confidence_level = float(confidence_level)
+
     if len(residuals) == 0:
         return 0.05
 
@@ -138,12 +155,29 @@ def compute_conformal_prediction_interval(
     Returns:
         Tuple of (lower_price, upper_price, conformal_margin).
     """
-    if not math.isfinite(origin_price) or origin_price <= 0.0:
-        raise ValueError(f"origin_price must be finite and > 0, got {origin_price}")
-    if not math.isfinite(expected_return):
-        raise ValueError(f"expected_return must be finite, got {expected_return}")
-    if not math.isfinite(confidence_level) or not (0.0 < confidence_level < 1.0):
-        raise ValueError(f"confidence_level must be finite and strictly in (0, 1), got {confidence_level}")
+    if (
+        isinstance(origin_price, bool)
+        or not isinstance(origin_price, numbers.Real)
+        or not math.isfinite(float(origin_price))
+        or float(origin_price) <= 0.0
+    ):
+        raise ValueError(f"origin_price must be finite and > 0, got {origin_price!r}")
+    if (
+        isinstance(expected_return, bool)
+        or not isinstance(expected_return, numbers.Real)
+        or not math.isfinite(float(expected_return))
+    ):
+        raise ValueError(f"expected_return must be finite, got {expected_return!r}")
+    if (
+        isinstance(confidence_level, bool)
+        or not isinstance(confidence_level, numbers.Real)
+        or not math.isfinite(float(confidence_level))
+        or not (0.0 < float(confidence_level) < 1.0)
+    ):
+        raise ValueError(f"confidence_level must be finite and strictly in (0, 1), got {confidence_level!r}")
+    origin_price = float(origin_price)
+    expected_return = float(expected_return)
+    confidence_level = float(confidence_level)
 
     q_hat = compute_conformal_quantile(train_residuals, confidence_level=confidence_level)
     ret_lower = expected_return - q_hat
@@ -169,8 +203,14 @@ def evaluate_interval_calibration(
     Returns:
         CalibrationReceipt with empirical coverage, breach rates, and mean Winkler score.
     """
-    if not (0.0 < confidence_level < 1.0):
-        raise ValueError(f"confidence_level must be strictly in (0, 1), got {confidence_level}")
+    if (
+        isinstance(confidence_level, bool)
+        or not isinstance(confidence_level, numbers.Real)
+        or not math.isfinite(float(confidence_level))
+        or not (0.0 < float(confidence_level) < 1.0)
+    ):
+        raise ValueError(f"confidence_level must be strictly in (0, 1), got {confidence_level!r}")
+    confidence_level = float(confidence_level)
 
     ticker = str(predictions_df["ticker"].iloc[0]) if "ticker" in predictions_df.columns and not predictions_df.empty else None
     horizon = str(predictions_df["horizon_type"].iloc[0]) if "horizon_type" in predictions_df.columns and not predictions_df.empty else None

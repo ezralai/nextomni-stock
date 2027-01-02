@@ -7,6 +7,7 @@ detecting alpha decay and alerting when models require retraining.
 
 from dataclasses import asdict, dataclass
 import math
+import numbers
 from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
@@ -57,6 +58,9 @@ def calculate_information_coefficient_drift(
     Returns:
         ICDriftReceipt containing rolling metrics, decay indicators, and time series.
     """
+    if isinstance(window, bool) or not isinstance(window, numbers.Integral):
+        raise ValueError(f"IC drift rolling window must be an integer >= 1, got {window!r}.")
+    window = int(window)
     if window < 1:
         raise ValueError(f"IC drift rolling window must be >= 1, got {window}.")
 
@@ -106,6 +110,8 @@ def calculate_information_coefficient_drift(
 
     if date_col and date_col in clean_df.columns:
         clean_df = clean_df.sort_values(date_col, ascending=True).reset_index(drop=True)
+    elif isinstance(clean_df.index, pd.DatetimeIndex):
+        clean_df = clean_df.sort_index(ascending=True).reset_index(drop=True)
     else:
         clean_df = clean_df.reset_index(drop=True)
 
