@@ -104,6 +104,12 @@ class MarketMonitorService:
 
         # 1. Fetch quote payload from provider
         quote_data = self.provider.fetch_latest_quote(clean_ticker, clean_exchange)
+        if not isinstance(quote_data, dict):
+            quote_data = {
+                "status": "ERROR",
+                "provider": self.provider.name,
+                "note": "Provider returned non-dict quote payload.",
+            }
 
         # 2. Compute live session status from exchange calendar engine
         sess_info: SessionStatusInfo = ExchangeSessionEngine.get_status(clean_exchange)
@@ -163,6 +169,8 @@ class MarketMonitorService:
         force_refresh: bool = False,
     ) -> List[MarketQuote]:
         """Fetch quotes for multiple tickers or all configured default tickers."""
+        if isinstance(tickers, str):
+            raise ValueError("tickers must be a list of ticker symbols, not a bare string.")
         quotes = []
         clean_exchange = validate_exchange(exchange) if exchange else None
 

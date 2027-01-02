@@ -87,6 +87,19 @@ class DataPipeline:
         if cleaned.empty:
             return cleaned, []
 
+        # Normalize and validate canonical YYYY-MM-DD session dates
+        parsed_dates = pd.to_datetime(cleaned["session_date"].astype(str).str.strip(), format="%Y-%m-%d", errors="coerce")
+        invalid_date_count = int(parsed_dates.isna().sum())
+        if invalid_date_count > 0:
+            logger.warning(
+                f"Discarded {invalid_date_count} row(s) with malformed session_date for exchange {clean_exchange}."
+            )
+            cleaned = cleaned.loc[parsed_dates.notna()].copy()
+            parsed_dates = parsed_dates.loc[parsed_dates.notna()]
+        if cleaned.empty:
+            return cleaned, []
+        cleaned["session_date"] = parsed_dates.dt.strftime("%Y-%m-%d")
+
         # 1. Deduplicate by session_date (keep last observation if duplicates exist)
         cleaned = cleaned.drop_duplicates(subset=["session_date"], keep="last")
 
@@ -193,13 +206,19 @@ class DataPipeline:
         # 5. Persist cleaned observations to SQLite
         saved_count = save_observations(cleaned_df, db_path=self.db_path)
 
-        # 6. Fetch and store corporate actions (dividends and splits)
-        corporate_actions_df = self.provider.fetch_corporate_actions(
-            ticker=clean_ticker, exchange=clean_exchange
-        )
-        actions_saved = save_corporate_actions(
-            ticker=clean_ticker, actions_df=corporate_actions_df, db_path=self.db_path
-        )
+        # 6. Fetch and store corporate actions (dividends and splits) defensively
+        actions_saved = 0
+        try:
+            corporate_actions_df = self.provider.fetch_corporate_actions(
+                ticker=clean_ticker, exchange=clean_exchange
+            )
+            actions_saved = save_corporate_actions(
+                ticker=clean_ticker, actions_df=corporate_actions_df, db_path=self.db_path
+            )
+        except Exception as exc:
+            logger.warning(
+                f"Corporate actions sync failed for {clean_ticker} ({clean_exchange}); continuing with OHLCV sync: {exc}"
+            )
 
         return {
             "ticker": clean_ticker,

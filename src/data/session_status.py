@@ -110,6 +110,8 @@ class ExchangeSessionEngine:
         else:
             if not isinstance(as_of, datetime):
                 raise TypeError(f"as_of must be a datetime instance or None, got {type(as_of).__name__}")
+            if pd.isna(as_of):
+                raise ValueError("as_of cannot be NaT.")
             if as_of.tzinfo is None:
                 now_dt = as_of.replace(tzinfo=tz)
             else:
