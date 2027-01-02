@@ -6,6 +6,7 @@ to calculate directional win probabilities P(r > 0) from point forecasts and res
 
 from dataclasses import dataclass
 import math
+import numbers
 from typing import Tuple
 
 
@@ -45,7 +46,13 @@ def calculate_directional_probability(
     Returns:
         Tuple of (win_probability, conviction_string).
     """
-    if not math.isfinite(expected_return):
+    if isinstance(expected_return, bool) or not isinstance(expected_return, numbers.Real):
+        raise ValueError(f"expected_return must be a real number, got {expected_return!r}.")
+    if isinstance(residual_std, bool) or not isinstance(residual_std, numbers.Real):
+        raise ValueError(f"residual_std must be a real number, got {residual_std!r}.")
+    if isinstance(min_std, bool) or not isinstance(min_std, numbers.Real):
+        raise ValueError(f"min_std must be a real number, got {min_std!r}.")
+    if not math.isfinite(float(expected_return)):
         return 0.5, "NEUTRAL"
 
     safe_min_std = float(min_std) if math.isfinite(min_std) and min_std > 0 else 1e-4

@@ -55,6 +55,8 @@ def detect_market_regime(df: pd.DataFrame) -> MarketRegimeReceipt:
     clean = df.copy()
     if "session_date" in clean.columns:
         clean = clean.sort_values("session_date", ascending=True)
+    elif isinstance(clean.index, pd.DatetimeIndex):
+        clean = clean.sort_index(ascending=True)
     clean = clean.reset_index(drop=True)
 
     raw_prices = pd.to_numeric(clean[PRICE_COLUMN], errors="coerce")

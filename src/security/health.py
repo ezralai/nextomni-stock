@@ -98,7 +98,7 @@ def run_system_health_audit(
         )
 
     # 4. Cryptographic HMAC-SHA256 Model Artifact Signatures
-    joblib_files = list(target_models.rglob("*.joblib")) if target_models.exists() else []
+    joblib_files = sorted(target_models.rglob("*.joblib")) if target_models.exists() else []
     tampered_models: List[str] = []
     verified_models_count = 0
 
@@ -149,10 +149,13 @@ def run_system_health_audit(
             secret_hygiene = "FAIL"
             issues.append(f"API key validation error: {e}")
 
-    if hmac_secret:
+    if hmac_secret is not None and hmac_secret != "":
         if "\x00" in hmac_secret or "\n" in hmac_secret or "\r" in hmac_secret:
             secret_hygiene = "FAIL"
             issues.append("NEXTOMNI_STOCK_HMAC_SECRET contains illegal control characters.")
+        elif not hmac_secret.strip():
+            secret_hygiene = "FAIL"
+            issues.append("NEXTOMNI_STOCK_HMAC_SECRET is whitespace-only.")
         elif len(hmac_secret.strip()) < 16 and secret_hygiene == "PASS":
             secret_hygiene = "WARN"
 
