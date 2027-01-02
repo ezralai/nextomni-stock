@@ -7,6 +7,7 @@ and marginal asset risk attribution across multi-asset forecast universes.
 
 from dataclasses import asdict, dataclass
 import math
+import numbers
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
@@ -74,7 +75,10 @@ def build_aligned_returns_matrix(
     Returns:
         DataFrame of aligned percentage daily returns indexed by session date.
     """
-    if int(min_sessions) < 2:
+    if isinstance(min_sessions, bool) or not isinstance(min_sessions, numbers.Integral):
+        raise ValueError(f"min_sessions must be an integer >= 2, got {min_sessions!r}.")
+    min_sessions = int(min_sessions)
+    if min_sessions < 2:
         raise ValueError(f"min_sessions must be >= 2, got {min_sessions}.")
 
     returns_dict: Dict[str, pd.Series] = {}
@@ -85,6 +89,7 @@ def build_aligned_returns_matrix(
             continue
         clean = obs_df.sort_values("session_date").drop_duplicates(subset=["session_date"])
         prices = pd.to_numeric(clean[PRICE_COLUMN], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        prices = prices.where(prices > 0.0, np.nan)
         ret = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
         ret.index = clean["session_date"]
         ret = ret.dropna()
@@ -215,6 +220,17 @@ def compute_hrp_weights(
     Returns:
         1D array of portfolio weights (n elements) summing strictly to 1.0.
     """
+    if max_weight is not None:
+        if (
+            isinstance(max_weight, bool)
+            or not isinstance(max_weight, numbers.Real)
+            or not math.isfinite(float(max_weight))
+            or float(max_weight) <= 0.0
+            or float(max_weight) > 1.0
+        ):
+            raise ValueError(f"max_weight must be finite and in (0, 1], got {max_weight!r}.")
+        max_weight = float(max_weight)
+
     n = len(cov_matrix)
     if n == 0:
         return np.array([])
@@ -311,6 +327,15 @@ def compute_cvar_and_marginal_contributions(
     Returns:
         Tuple of (cvar_pct, var_pct, marginal_cvar, tail_risk_contributions_pct).
     """
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, numbers.Real)
+        or not math.isfinite(float(alpha))
+        or not (0.0 < float(alpha) < 1.0)
+    ):
+        raise ValueError(f"alpha must be finite and strictly in (0, 1), got {alpha!r}.")
+    alpha = float(alpha)
+
     t_obs, n_assets = returns_matrix.shape
     if t_obs < 5 or n_assets == 0:
         return 0.0, 0.0, np.zeros(n_assets), np.zeros(n_assets)
@@ -365,6 +390,25 @@ def compute_cvar_min_weights(
     Returns:
         1D array of optimal asset weights summing to 1.0.
     """
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, numbers.Real)
+        or not math.isfinite(float(alpha))
+        or not (0.0 < float(alpha) < 1.0)
+    ):
+        raise ValueError(f"alpha must be finite and strictly in (0, 1), got {alpha!r}.")
+    alpha = float(alpha)
+    if max_weight is not None:
+        if (
+            isinstance(max_weight, bool)
+            or not isinstance(max_weight, numbers.Real)
+            or not math.isfinite(float(max_weight))
+            or float(max_weight) <= 0.0
+            or float(max_weight) > 1.0
+        ):
+            raise ValueError(f"max_weight must be finite and in (0, 1], got {max_weight!r}.")
+        max_weight = float(max_weight)
+
     t_obs, n_assets = returns_matrix.shape
     if n_assets == 0:
         return np.array([])
@@ -435,6 +479,25 @@ def compute_tail_risk_parity_weights(
     Returns:
         1D array of tail risk parity weights summing to 1.0.
     """
+    if (
+        isinstance(alpha, bool)
+        or not isinstance(alpha, numbers.Real)
+        or not math.isfinite(float(alpha))
+        or not (0.0 < float(alpha) < 1.0)
+    ):
+        raise ValueError(f"alpha must be finite and strictly in (0, 1), got {alpha!r}.")
+    alpha = float(alpha)
+    if max_weight is not None:
+        if (
+            isinstance(max_weight, bool)
+            or not isinstance(max_weight, numbers.Real)
+            or not math.isfinite(float(max_weight))
+            or float(max_weight) <= 0.0
+            or float(max_weight) > 1.0
+        ):
+            raise ValueError(f"max_weight must be finite and in (0, 1], got {max_weight!r}.")
+        max_weight = float(max_weight)
+
     t_obs, n_assets = returns_matrix.shape
     if n_assets == 0:
         return np.array([])
@@ -525,10 +588,22 @@ def optimize_alpha_portfolio(
 
     if not screener_records:
         raise ValueError("screener_records cannot be empty.")
-    if not math.isfinite(risk_free_rate):
-        raise ValueError(f"risk_free_rate must be finite, got {risk_free_rate}.")
-    if not math.isfinite(max_weight) or max_weight <= 0.0 or max_weight > 1.0:
-        raise ValueError(f"max_weight must be finite and in (0, 1], got {max_weight}.")
+    if (
+        isinstance(risk_free_rate, bool)
+        or not isinstance(risk_free_rate, numbers.Real)
+        or not math.isfinite(float(risk_free_rate))
+    ):
+        raise ValueError(f"risk_free_rate must be finite, got {risk_free_rate!r}.")
+    if (
+        isinstance(max_weight, bool)
+        or not isinstance(max_weight, numbers.Real)
+        or not math.isfinite(float(max_weight))
+        or float(max_weight) <= 0.0
+        or float(max_weight) > 1.0
+    ):
+        raise ValueError(f"max_weight must be finite and in (0, 1], got {max_weight!r}.")
+    risk_free_rate = float(risk_free_rate)
+    max_weight = float(max_weight)
 
     tickers = [r.ticker for r in screener_records]
     horizon = screener_records[0].horizon_sessions

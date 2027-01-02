@@ -6,6 +6,7 @@ and Conditional Value-at-Risk (Expected Shortfall / CVaR) across multi-horizon f
 
 from dataclasses import asdict, dataclass
 import math
+import numbers
 from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
@@ -23,6 +24,8 @@ def _clean_returns_series(returns: Union[np.ndarray, pd.Series, List[float]]) ->
 
 def _validate_confidence_level(confidence_level: float) -> float:
     """Validate that confidence_level is a finite float strictly in (0.0, 1.0)."""
+    if isinstance(confidence_level, bool) or not isinstance(confidence_level, numbers.Real):
+        raise ValueError(f"confidence_level must be strictly between 0 and 1, got {confidence_level!r}")
     val = float(confidence_level)
     if not math.isfinite(val) or not (0.0 < val < 1.0):
         raise ValueError(f"confidence_level must be strictly between 0 and 1, got {confidence_level}")
@@ -190,6 +193,9 @@ def compute_multi_horizon_risk_profile(
     horizon_names = {1: "1_SESSION", 5: "5_SESSIONS", 21: "21_SESSIONS"}
 
     for h in horizons:
+        if isinstance(h, bool) or not isinstance(h, numbers.Integral):
+            raise ValueError(f"Horizon must be an integer >= 1 session, got {h!r}")
+        h = int(h)
         if h < 1:
             raise ValueError(f"Horizon must be >= 1 session, got {h}")
         h_key = horizon_names.get(h, f"{h}_SESSIONS")
@@ -248,8 +254,14 @@ def simulate_macro_stress_scenarios(
     Returns:
         List of scenario impact summaries including estimated loss percentage and dollars.
     """
-    if not math.isfinite(position_value) or float(position_value) < 0.0:
-        raise ValueError(f"position_value must be finite and >= 0, got {position_value}.")
+    if (
+        isinstance(position_value, bool)
+        or not isinstance(position_value, numbers.Real)
+        or not math.isfinite(float(position_value))
+        or float(position_value) < 0.0
+    ):
+        raise ValueError(f"position_value must be finite and >= 0, got {position_value!r}.")
+    position_value = float(position_value)
     if len(df) < 5 or price_col not in df.columns:
         return []
 
@@ -518,12 +530,19 @@ def compute_path_risk_profile(
             summary=f"Insufficient history ({len(df)} sessions) for path-dependent risk analysis.",
         )
 
-    clean_df = df.copy().sort_values("session_date", ascending=True).reset_index(drop=True)
+    clean_df = df.copy()
+    if "session_date" in clean_df.columns:
+        clean_df = clean_df.sort_values("session_date", ascending=True).reset_index(drop=True)
+    elif isinstance(clean_df.index, pd.DatetimeIndex):
+        clean_df = clean_df.sort_index(ascending=True).reset_index(drop=True)
+    else:
+        clean_df = clean_df.reset_index(drop=True)
     p_col = price_col if price_col in clean_df.columns else "close"
     if p_col not in clean_df.columns:
-        p_col = clean_df.columns[1]
+        p_col = clean_df.columns[1] if len(clean_df.columns) > 1 else clean_df.columns[0]
 
-    prices = pd.to_numeric(clean_df[p_col], errors="coerce").dropna().values
+    raw_prices = pd.to_numeric(clean_df[p_col], errors="coerce").to_numpy(dtype=float)
+    prices = raw_prices[np.isfinite(raw_prices) & (raw_prices > 0.0)]
     n = len(prices)
     if n < 5:
         return PathRiskReceipt(
