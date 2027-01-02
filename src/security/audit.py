@@ -142,6 +142,10 @@ def _resolve_hmac_secret(secret_key: Optional[str] = None) -> bytes:
 
     Fails closed with SecurityValidationError if no secret is configured (zero hardcoded fallback).
     """
+    if secret_key is not None and not isinstance(secret_key, str):
+        raise SecurityValidationError(
+            f"HMAC secret_key must be a string or None, got {type(secret_key).__name__}."
+        )
     resolved = secret_key if secret_key is not None else os.getenv("NEXTOMNI_STOCK_HMAC_SECRET")
     if not resolved or not str(resolved).strip():
         raise SecurityValidationError(
@@ -159,8 +163,17 @@ def compute_receipt_hmac(
     """Compute a domain-separated HMAC-SHA256 digest for analytical/evaluation audit receipts."""
     if not isinstance(namespace, str) or not namespace.strip():
         raise SecurityValidationError("Receipt HMAC namespace must be a non-empty string.")
+    clean_ns = namespace.strip()
+    if ":" in clean_ns or "\x00" in clean_ns:
+        raise SecurityValidationError(
+            f"Receipt HMAC namespace must not contain ':' or null bytes, got {namespace!r}."
+        )
+    if not isinstance(payload, str):
+        raise SecurityValidationError(
+            f"Receipt HMAC payload must be a string, got {type(payload).__name__}."
+        )
     key_bytes = _resolve_hmac_secret(secret_key)
-    message = f"{namespace.strip()}:{payload}".encode("utf-8")
+    message = f"{clean_ns}:{payload}".encode("utf-8")
     return hmac.new(key_bytes, message, hashlib.sha256).hexdigest()
 
 

@@ -5,6 +5,7 @@ guards across data ingestion, model persistence, and CLI commands.
 """
 
 from datetime import datetime
+import numbers
 from pathlib import Path
 import re
 from typing import Optional, Tuple, Union
@@ -136,6 +137,8 @@ def assert_safe_model_path(target_path: Path, base_dir: Path) -> Path:
     Raises:
         SecurityValidationError: If target_path escapes base_dir.
     """
+    if "\x00" in str(target_path) or "\x00" in str(base_dir):
+        raise SecurityValidationError("Invalid path: null byte detected.")
     resolved_target = target_path.resolve()
     resolved_base = base_dir.resolve()
 
@@ -154,6 +157,10 @@ def validate_model_filepath(
     base_dir: Optional[Union[str, Path]] = None,
 ) -> Path:
     """Validate a model artifact filepath against explicit path-traversal segments and optional base_dir."""
+    if not isinstance(filepath, (str, Path)):
+        raise SecurityValidationError(
+            f"Invalid filepath type: expected str or Path, got {type(filepath).__name__}."
+        )
     raw_str = str(filepath)
     if not raw_str.strip() or "\x00" in raw_str:
         raise SecurityValidationError("Invalid filepath: empty path or null byte detected.")
@@ -237,6 +244,9 @@ def mask_secret(secret: Optional[str], visible_chars: int = 4) -> str:
 
     Example: 'twelve_data_secret_key_12345' -> 'twel*********************2345'
     """
+    if isinstance(visible_chars, bool) or not isinstance(visible_chars, numbers.Integral):
+        raise ValueError(f"visible_chars must be an integer >= 0, got {visible_chars!r}.")
+    visible_chars = int(visible_chars)
     if visible_chars < 0:
         raise ValueError(f"visible_chars must be >= 0, got {visible_chars}.")
     if not secret:
