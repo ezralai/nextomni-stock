@@ -5,6 +5,7 @@ time-series observation storage, and raw payload audit records.
 """
 
 import json
+import numbers
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -490,6 +491,9 @@ def prune_raw_payloads(
     Returns:
         Number of raw payload records deleted.
     """
+    if isinstance(retention_days, bool) or not isinstance(retention_days, numbers.Integral):
+        raise ValueError(f"retention_days must be an integer >= 1, got {retention_days!r}")
+    retention_days = int(retention_days)
     if retention_days < 1:
         raise ValueError(f"retention_days must be >= 1, got {retention_days}")
 
@@ -519,6 +523,11 @@ def save_corporate_actions(
     """Store dividend and stock split corporate actions."""
     if actions_df.empty:
         return 0
+
+    required_cols = {"action_type", "action_date", "value"}
+    missing = sorted(required_cols - set(actions_df.columns))
+    if missing:
+        raise ValueError(f"Missing required column(s) in corporate_actions DataFrame: {missing}")
 
     records = [
         (
@@ -558,6 +567,12 @@ def save_prediction(
     """Store an immutable forecast prediction record."""
     origin_price = assert_finite_number(pred["origin_price"], "origin_price")
     predicted_price = assert_finite_number(pred["predicted_price"], "predicted_price")
+    if origin_price <= 0.0 or predicted_price <= 0.0:
+        raise SecurityValidationError("origin_price and predicted_price must be strictly positive.")
+    raw_horizon = pred["horizon_sessions"]
+    if isinstance(raw_horizon, bool) or not isinstance(raw_horizon, numbers.Integral) or int(raw_horizon) < 1:
+        raise SecurityValidationError(f"horizon_sessions must be an integer >= 1, got {raw_horizon!r}.")
+    horizon_sessions = int(raw_horizon)
     lower_bound = (
         assert_finite_number(pred["lower_bound"], "lower_bound")
         if pred.get("lower_bound") is not None
@@ -568,6 +583,10 @@ def save_prediction(
         if pred.get("upper_bound") is not None
         else None
     )
+    if lower_bound is not None and upper_bound is not None and lower_bound > upper_bound:
+        raise SecurityValidationError(
+            f"lower_bound ({lower_bound}) cannot exceed upper_bound ({upper_bound})."
+        )
     confidence_level = (
         assert_finite_number(pred["confidence_level"], "confidence_level")
         if pred.get("confidence_level") is not None
@@ -610,7 +629,7 @@ def save_prediction(
                     str(pred["forecast_origin_session"]),
                     origin_price,
                     str(pred["horizon_type"]),
-                    int(pred["horizon_sessions"]),
+                    horizon_sessions,
                     str(pred["target_session_date"]),
                     predicted_price,
                     lower_bound,
@@ -711,6 +730,24 @@ def save_prediction_evaluation(
     actual_price = assert_finite_number(eval_record["actual_price"], "actual_price")
     absolute_error = assert_finite_number(eval_record["absolute_error"], "absolute_error")
     percentage_error = assert_finite_number(eval_record["percentage_error"], "percentage_error")
+    if actual_price <= 0.0:
+        raise SecurityValidationError(f"actual_price must be strictly positive, got {actual_price}.")
+    if absolute_error < 0.0 or percentage_error < 0.0:
+        raise SecurityValidationError("absolute_error and percentage_error must be non-negative.")
+    raw_act_dir = eval_record["actual_direction"]
+    raw_pred_dir = eval_record["predicted_direction"]
+    if (
+        isinstance(raw_act_dir, bool)
+        or not isinstance(raw_act_dir, numbers.Integral)
+        or int(raw_act_dir) not in {-1, 0, 1}
+    ):
+        raise SecurityValidationError(f"actual_direction must be in {{-1, 0, 1}}, got {raw_act_dir!r}.")
+    if (
+        isinstance(raw_pred_dir, bool)
+        or not isinstance(raw_pred_dir, numbers.Integral)
+        or int(raw_pred_dir) not in {-1, 0, 1}
+    ):
+        raise SecurityValidationError(f"predicted_direction must be in {{-1, 0, 1}}, got {raw_pred_dir!r}.")
 
     # Always compute authoritative SHA-256 audit hash from canonical evaluation fields
     audit_hash = compute_evaluation_audit_hash(eval_record)
